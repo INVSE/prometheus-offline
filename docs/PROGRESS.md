@@ -46,6 +46,8 @@ anything to do with anti-cheat. No game files are in this repository.
 - Landing-projectile telemetry: `PROMETHEUS_LANDING_TELEMETRY=1` logs every scripted projectile's entity
   definition, script ids, entry game messages, components and last position (`[LAND]` lines); the experimental
   `PROMETHEUS_LANDING_AUTO=1` also places removed scripted projectiles again and delivers their entry messages.
+- Created-entity trace: `PROMETHEUS_TRACE_CREATED=1` logs each entity created by the server-node emulation with its
+  final position/rotation/scale, rendering flags and component list (`[CREATE]` lines).
 
 ## Not working yet
 

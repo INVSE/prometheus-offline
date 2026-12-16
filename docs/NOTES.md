@@ -507,3 +507,9 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   is spawned again at its last position and those messages are delivered to its scripts (same mechanism as Mei's
   Blizzard drone), without needing its ids in `LANDING_PROJECTILES`. The table entries for Concussion Mine, Steel
   Trap, Armor Pack and Sonic Arrow still need a client run to be added; this path is compile-checked only.
+- Invisibility follow-up: `spawn()` now calls `SetPosRotation`/`SetScale` explicitly after `Spawn`, like the visible
+  demo lineup spawner, and `PROMETHEUS_TRACE_CREATED=1` logs `[CREATE]` position/rotation/scale/rendering flags and
+  components of every created entity. Whether this fixes the invisible Ice Wall pillars / Blizzard drone model is
+  not verified; if not, the trace separates transform/visibility-flag issues from a missing model or unimplemented
+  rise state in script `0x636`. Note `STUStatescriptActionCreateEntity` is only emulated for script `0x622`; other
+  scripts log "CreateEntity not emulated for this script".

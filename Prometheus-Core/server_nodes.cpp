@@ -276,6 +276,21 @@ namespace server_nodes {
 			LOG_CORE(Warn, "[NODES] create entity: spawning {:X} failed\n", def);
 			return nullptr;
 		}
+		//Set the transform explicitly too: some spawned defs (Mei's pillars) did not take the InitData transform and
+		//ended up in the wrong place/scale. Same calls the visible lineup spawner uses (entity_admin.cpp).
+		if (auto scene = ent->getById<Component_1_SceneRendering>(1)) {
+			scene->SetPosRotation(Vector4(position.X, position.Y, position.Z, 0), rotation);
+			scene->SetScale(Vector4(1, 1, 1, 1));
+			if (getenv("PROMETHEUS_TRACE_CREATED")) {
+				std::string components;
+				for (int i = 0; i < ent->component_list.num - 1; i++)
+					if (auto compo = ent->component_list.ptr[i])
+						components += std::format(" {:X}", compo->component_id);
+				LOG_CORE(Info, "[CREATE] {} def {:X} pos ({:.2f}, {:.2f}, {:.2f}) rot ({:.3f}, {:.3f}, {:.3f}, {:.3f}) scale ({:.2f}, {:.2f}, {:.2f}) flags {:#x} components:{}\n",
+					ent->entity_id, def, scene->position.X, scene->position.Y, scene->position.Z, scene->rotation.X, scene->rotation.Y, scene->rotation.Z,
+					scene->rotation.W, scene->scaling.X, scene->scaling.Y, scene->scaling.Z, scene->rendering_flags, components);
+			}
+		}
 		set_mover_position(ent, position);
 		if (auto backref = ent->getById<Component_1F_Backref>(0x1F); backref && owner) {
 			backref->backref_entid = owner->entity_id;

@@ -534,3 +534,14 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   node 22 (`ActionSetVar`, `0x18C5 = 1`) were never run, so the pillar stayed in its pre-rise state. `play_script`
   now executes the default entry and nodes 19/22 for `0x636` (referenced from the public Heracles 0.8 revival
   notes). Compile-checked only; verify in game with `PROMETHEUS_TRACE_CREATED=1` and `PROMETHEUS_TRACE_LINKS=580000000000636`.
+
+## Enemy dummies (2026-12-17)
+
+- `bots.cpp`: spawns a non-local hero pair via `player_spawner` (`controller_info.set_localent=false`,
+  `load_2f_33=false`, team 1 for enemy / 0 for friendly), places the model with `SetPosRotation`/`SetScale` and
+  writes the mover position at component `0x15 + 0xC70`, 4 m in front of the local hero (Tracer by default), facing
+  the player. Ticks from `PrometheusSystem::OnTick`; dummies with 0/absent health or model respawn at their saved
+  spot after 3 s; cleared on map unload. UI: Play menu > "Spawn enemy dummy (Tracer)" / "Clear dummies".
+- Not yet: AI movement/aim/fire and offline damage application (`StateModifyHealth 619D9E95` has no client
+  implementation). Public Heracles 0.8 notes confirm the remote-player spawn recipe and add offline hitscan damage
+  authority as a later step.

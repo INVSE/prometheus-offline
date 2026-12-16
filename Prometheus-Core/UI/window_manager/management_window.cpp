@@ -11,6 +11,7 @@
 #include "Components/Component_54_LobbyMap.h"
 #include "quick_play.h"
 #include "auto_test.h"
+#include "bots.h"
 #include "heroes.h"
 #include "display.h"
 #include "ultimate.h"
@@ -197,6 +198,12 @@ void management_window::render() {
 					ImGui::Separator();
 					if (ImGui::MenuItem("Auto Test all heroes", nullptr, false, !auto_test::is_running())) {
 						auto_test::start();
+					}
+					if (ImGui::MenuItem("Spawn enemy dummy (Tracer)")) {
+						bots::spawn_dummy();
+					}
+					if (ImGui::MenuItem("Clear dummies", nullptr, false, bots::count() > 0)) {
+						bots::clear();
 					}
 					if (ImGui::MenuItem("Original demo (lobby flythrough, then Hanamura)")) {
 						globals::isDemo = true;

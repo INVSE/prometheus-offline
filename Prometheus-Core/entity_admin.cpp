@@ -21,6 +21,7 @@
 #include "display.h"
 #include "ultimate.h"
 #include "server_nodes.h"
+#include "bots.h"
 #include <set>
 #include <deque>
 
@@ -1565,6 +1566,7 @@ void PrometheusSystem::OnTick(float tick) {
 	}
 	quick_play::tick(_input_component);
 	auto_test::tick(_input_component);
+	bots::tick();
 	display::tick();
 	ultimate::tick();
 	server_nodes::tick();

@@ -61,6 +61,10 @@ anything to do with anti-cheat. No game files are in this repository.
   death/respawn loop can be played. Play menu > "Dummies shoot back" toggles it.
 - Experimental dummy movement: Play menu > "Dummies move (experimental)" makes them face/chase/strafe around their
   spawn point (3 m/s, up to 18 m from spawn) by writing the scene/mover/movement-state pose. Off by default.
+- Minimal match flow (`match_flow.cpp`): waits for the local hero, broadcasts match-start message `0x71` once per
+  map, falls back to removing spawn doors after 1 s, tracks team 0/1 kills/deaths (first to 20 kills or 180 s,
+  env `PROMETHEUS_MATCH_KILLS` / `PROMETHEUS_MATCH_SECS`), Tab scoreboard (logical button 168), VICTORY/DEFEAT
+  result and F8/Play-menu rematch. *Compile-checked only.*
 - Local death/respawn: health 0 starts a 2 s timer, then the hero respawns at the map spawn point; F9 hurts by 50
   (Shift+F9 kills) for testing. *Compile-checked only, not tested in game yet.*
 

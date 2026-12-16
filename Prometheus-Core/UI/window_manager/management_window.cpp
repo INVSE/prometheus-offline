@@ -13,6 +13,7 @@
 #include "auto_test.h"
 #include "bots.h"
 #include "server_nodes.h"
+#include "match_flow.h"
 #include "heroes.h"
 #include "display.h"
 #include "ultimate.h"
@@ -218,8 +219,11 @@ void management_window::render() {
 					if (ImGui::MenuItem("Dummies move (experimental)", nullptr, bots::move_enabled())) {
 						bots::set_move_enabled(!bots::move_enabled());
 					}
-					if (ImGui::MenuItem("Broadcast match start message (0x71)")) {
-						server_nodes::broadcast_game_message(0x240000000000071);
+					if (ImGui::MenuItem("Start match now (broadcast 0x71)", nullptr, false, !match_flow::is_live())) {
+						match_flow::start_now();
+					}
+					if (ImGui::MenuItem("Restart match (same hero/map)")) {
+						match_flow::request_restart();
 					}
 					if (ImGui::MenuItem("Original demo (lobby flythrough, then Hanamura)")) {
 						globals::isDemo = true;

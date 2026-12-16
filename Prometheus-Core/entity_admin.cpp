@@ -22,6 +22,7 @@
 #include "ultimate.h"
 #include "server_nodes.h"
 #include "bots.h"
+#include "match_flow.h"
 #include <set>
 #include <deque>
 
@@ -126,7 +127,7 @@ static bool find_spawn_point(Vector4& position, Vector4& rotation) {
 //Spawn room doors run script 0x5800000000000F6, which destroys its own entity when the server sends game message
 //0x240000000000071 (the match starting). Offline nothing sends it, so heroes were shut in the spawn room; do what
 //the script does. Returns how many doors were removed (0 once they are gone).
-static int open_spawn_doors() {
+int open_spawn_doors() {
 	constexpr __int64 SPAWN_DOOR_SCRIPT = 0x5800000000000F6;
 	std::vector<Entity*> doors{};
 	for (auto ent : *GameEntityAdmin()) {
@@ -999,7 +1000,9 @@ static void emulate_dummy_hitscan_damage(uintptr_t shot_ctx) {
 		bool crit = (best_hit_y - best_base_y) >= kCritY;
 		float dmg = resolve_shot_damage(shooter) * (crit ? 2.f : 1.f);
 		*(int32_t*)((char*)c28 + 0x14) = 1;
+		float before = c28->CalcTotalCurrentHealth();
 		float hp = apply_damage_to_health(c28, dmg);
+		match_flow::note_damage(best, 0, before, hp);
 		LOG_CORE(Info, "[DUMMY_HIT] hit {} for {:.1f}{} -> HP {:.1f} (dist {:.1f}m)\n", best->entity_id, dmg, crit ? " CRIT" : "", hp, best_t * kRange);
 	}
 }
@@ -1858,6 +1861,7 @@ void PrometheusSystem::OnTick(float tick) {
 	quick_play::tick(_input_component);
 	auto_test::tick(_input_component);
 	bots::tick();
+	match_flow::tick(_input_component);
 	display::tick();
 	ultimate::tick();
 	server_nodes::tick();
@@ -2061,8 +2065,6 @@ void PrometheusSystem::OnTick(float tick) {
 				spawn_rot = s_kept_rotation;
 				s_keep_place = false;
 			}
-			if (globals::isDemo)
-				open_spawn_doors();
 			if (globals::isDemo && (kept || find_spawn_point(spawn_pos, spawn_rot))) {
 				auto localplayer = controller->getById<Component_2F_LocalPlayer>(0x2F);
 				localplayer->SetRotation(spawn_rot);

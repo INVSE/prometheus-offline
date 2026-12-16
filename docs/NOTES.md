@@ -576,6 +576,11 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   local hero and chases (>7 m), strafes (3-7 m) or backs off (<3 m) at 3 m/s, clamped to 18 m around its spawn
   point; writes scene `SetPosRotation`, both `Component_15` mover states with walk direction, and paced (20 Hz)
   `Component_12::PasteMovementState`. Spawn menu now has a submenu for every hero.
+- Match flow: `match_flow.cpp` starts once per map 0.5 s after the local hero exists, broadcasts `0x240000000000071`
+  and falls back to `open_spawn_doors()` 1 s later (the old spawn-time door deletion was removed). The two offline
+  damage paths (local hitscan and bot damage) report kills/deaths; first to 20 kills or 180 s ends the match
+  (`PROMETHEUS_MATCH_KILLS`, `PROMETHEUS_MATCH_SECS` override). Holding Tab (logical button 168) draws a scoreboard;
+  the end screen shows VICTORY/DEFEAT/DRAW, F8 or Play menu > Restart match reloads the same map/hero.
 - Combat review fixes: local `alive` var (`0x94C`) now follows health instead of always 1; D.Va eject failure is
   tracked and falls through to the normal respawn timer; the anim hook restores the old `word_F0` after start;
   hitscan damage is skipped for projectile shots (`shot_ctx + 0x28 != 0`); friendly dummies (team 0) do not shoot;

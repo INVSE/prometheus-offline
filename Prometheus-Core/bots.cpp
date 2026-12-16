@@ -8,6 +8,7 @@
 #include "STU_Editable.h"
 #include "MovementState.h"
 #include "Logs/Logs.h"
+#include "match_flow.h"
 #include <cmath>
 #include <vector>
 
@@ -293,7 +294,8 @@ namespace bots {
 				bot.rotation = yaw_rotation(face);
 				apply_bot_pose(bot, model, bot.position, bot.rotation, walk_lr, walk_fb, now);
 			}
-			if (!dead && s_attack_enabled && bot.team != 0 && local_model && local_health && local_health->CalcTotalCurrentHealth() > 0.f && now >= bot.next_attack) {
+			if (!dead && s_attack_enabled && match_flow::is_live() && bot.team != 0 && local_model && local_health &&
+				local_health->CalcTotalCurrentHealth() > 0.f && now >= bot.next_attack) {
 				Vector4 bot_pos{};
 				if (auto c1 = model ? model->getById<Component_1_SceneRendering>(1) : nullptr)
 					bot_pos = c1->position;
@@ -303,7 +305,9 @@ namespace bots {
 				float dx = hero_pos.X - bot_pos.X, dy = hero_pos.Y - bot_pos.Y, dz = hero_pos.Z - bot_pos.Z;
 				float dist2 = dx * dx + dy * dy + dz * dz;
 				if (dist2 <= 25.f * 25.f) {
+					float before = local_health->CalcTotalCurrentHealth();
 					float hp_now = apply_damage_to_health(local_health, 6.f);
+					match_flow::note_damage(local_model, bot.team, before, hp_now);
 					bot.next_attack = now + 1.5;
 					LOG_CORE(Info, "[BOT_HIT] bot {} hit local hero for 6 -> HP {:.0f} (dist {:.1f}m)\n", bot.model, hp_now, std::sqrt(dist2));
 				}

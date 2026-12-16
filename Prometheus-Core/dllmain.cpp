@@ -43,6 +43,7 @@
 #include "../external/imnodes/imnodes.h"
 #include "stu_resources.h"
 #include "entity_admin.h"
+#include "match_flow.h"
 #include <array>
 
 //Who needs a build system?
@@ -332,6 +333,8 @@ HRESULT __stdcall PresentHook(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
             auto text = std::format("Respawning in {:.1f}s", left);
             ImGui::GetForegroundDrawList()->AddText(ImVec2(io.DisplaySize.x * 0.5f - 70.f, io.DisplaySize.y * 0.72f), IM_COL32(255, 255, 255, 235), text.c_str());
         }
+
+        match_flow::draw();
 
         if (!ui_invisible)
             window_manager::render();

@@ -429,6 +429,68 @@ namespace server_nodes {
 	};
 	static std::vector<PendingMessage> s_pending_messages{};
 
+	//Telemetry and an experimental fallback for scripted projectiles that are not in LANDING_PROJECTILES yet (thrown
+	//items such as Junkrat's Concussion Mine/Steel Trap, Torbjorn's armor pack, Hanzo's Sonic Arrow). We do not have
+	//their script/entity/message ids without a client session, so with PROMETHEUS_LANDING_TELEMETRY set every scripted
+	//projectile logs what it is and which entry game messages its script listens for. With PROMETHEUS_LANDING_AUTO set
+	//(experimental), a removed scripted projectile that listens for at least one game message is placed again at its
+	//last position and those messages are delivered, like the server would when the item lands.
+	static bool landing_telemetry() {
+		static bool s_on = getenv("PROMETHEUS_LANDING_TELEMETRY") != nullptr || getenv("PROMETHEUS_LANDING_AUTO") != nullptr;
+		return s_on;
+	}
+
+	static bool landing_auto() {
+		static bool s_on = getenv("PROMETHEUS_LANDING_AUTO") != nullptr;
+		return s_on;
+	}
+
+	struct ScriptedFlight {
+		__int64 def = 0;
+		uint32_t owner = 0;
+		double born = 0;
+		Vector3 position{};
+		Vector4 rotation{ 0, 0, 0, 1 };
+		std::vector<__int64> scripts;
+		std::vector<std::pair<__int64, __int64>> messages; //(script, entry game message)
+	};
+	static std::map<uint32_t, ScriptedFlight> s_scripted{};
+	//Entry game messages by script id; filled once the (lazily built) graph is ready.
+	static std::map<__int64, std::vector<__int64>> s_script_entries{};
+
+	static void scan_script_entries(StatescriptInstance* inst, ScriptedFlight& flight) {
+		if (!inst || !inst->graph)
+			return;
+		auto cached = s_script_entries.find(inst->script_id);
+		if (cached == s_script_entries.end()) {
+			if (inst->graph->m_nodes.count() <= 0)
+				return;
+			std::vector<__int64> found{};
+			for (int i = 0; i < inst->graph->m_nodes.count(); i++) {
+				auto node = inst->graph->m_nodes.list()[i];
+				if (!node || node_type(node) != NODE_ENTRY_GAME_MESSAGE)
+					continue;
+				auto message = entry_message(node);
+				if (message && std::find(found.begin(), found.end(), message) == found.end())
+					found.push_back(message);
+			}
+			cached = s_script_entries.emplace(inst->script_id, std::move(found)).first;
+		}
+		for (auto message : cached->second) {
+			if (std::find(flight.messages.begin(), flight.messages.end(), std::make_pair(inst->script_id, message)) == flight.messages.end())
+				flight.messages.push_back({ inst->script_id, message });
+		}
+	}
+
+	static void scan_entity_entries(uint32_t id, ScriptedFlight& flight) {
+		auto ent = GameEntityAdmin()->getEntById(id);
+		auto ss = ent ? ent->getById<Component_23_Statescript>(0x23) : nullptr;
+		if (!ss)
+			return;
+		for (auto inst : ss->ss_inner)
+			scan_script_entries(inst, flight);
+	}
+
 	//Debug (env PROMETHEUS_TRACK_PROJECTILES): logs every projectile's position each tick and where it was last seen.
 	struct Tracked {
 		double born;
@@ -481,15 +543,42 @@ namespace server_nodes {
 		auto ss = projectile ? projectile->getById<Component_23_Statescript>(0x23) : nullptr;
 		if (!ss)
 			return;
+		auto backref = projectile->getById<Component_1F_Backref>(0x1F);
+		auto scene = projectile->getById<Component_1_SceneRendering>(1);
+		Vector3 position = scene ? Vector3(scene->position.X, scene->position.Y, scene->position.Z) : Vector3();
+		Vector4 rotation = scene ? scene->rotation : Vector4(0, 0, 0, 1);
 		for (auto& kind : LANDING_PROJECTILES) {
 			if (!ss->ss_inner.getByResourceId(kind.script))
 				continue;
-			auto backref = projectile->getById<Component_1F_Backref>(0x1F);
-			auto scene = projectile->getById<Component_1_SceneRendering>(1);
-			s_flying[projectile->entity_id] = { &kind, backref ? backref->backref_entid : 0,
-				scene ? Vector3(scene->position.X, scene->position.Y, scene->position.Z) : Vector3() };
+			s_flying[projectile->entity_id] = { &kind, backref ? backref->backref_entid : 0, position };
 			return;
 		}
+		if (!landing_telemetry())
+			return;
+		ScriptedFlight flight{};
+		flight.def = !IsBadReadPtr(projectile->resload_entry, 8) ? projectile->resload_entry->resource_id : 0;
+		flight.owner = backref ? backref->backref_entid : 0;
+		flight.born = GetGameRuntimeSecs();
+		flight.position = position;
+		flight.rotation = rotation;
+		for (auto inst : ss->ss_inner) {
+			if (!inst)
+				continue;
+			flight.scripts.push_back(inst->script_id);
+			scan_script_entries(inst, flight);
+		}
+		s_scripted[projectile->entity_id] = flight;
+		std::string scripts, messages;
+		for (auto script : flight.scripts)
+			scripts += std::format(" {:X}", script);
+		for (auto& [script, message] : flight.messages)
+			messages += std::format(" {:X}:{:X}", script, message);
+		std::string components;
+		for (int i = 0; i < projectile->component_list.num - 1; i++)
+			if (auto compo = projectile->component_list.ptr[i])
+				components += std::format(" {:X}", compo->component_id);
+		LOG_CORE(Info, "[LAND] spawn {} def {:X} owner {} at ({:.2f}, {:.2f}, {:.2f}) scripts:{} entries:{} components:{}\n", projectile->entity_id,
+			flight.def, flight.owner, position.X, position.Y, position.Z, scripts, messages.empty() ? " -" : messages, components);
 	}
 
 	static void land_projectiles() {
@@ -513,6 +602,42 @@ namespace server_nodes {
 			if (landed)
 				s_pending_messages.push_back({ landed->entity_id, kind->script, kind->message });
 			it = s_flying.erase(it);
+		}
+		//Experimental generic path: place removed scripted projectiles again and deliver their script's game messages.
+		for (auto it = s_scripted.begin(); it != s_scripted.end();) {
+			auto& [id, flight] = *it;
+			if (auto ent = GameEntityAdmin()->getEntById(id)) {
+				if (auto scene = ent->getById<Component_1_SceneRendering>(1)) {
+					flight.position = Vector3(scene->position.X, scene->position.Y, scene->position.Z);
+					flight.rotation = scene->rotation;
+				}
+				scan_entity_entries(id, flight);
+				++it;
+				continue;
+			}
+			const char* state = flight.messages.empty() ? "no entry messages" : "has entry messages";
+			if (landing_telemetry()) {
+				std::string scripts, messages;
+				for (auto script : flight.scripts)
+					scripts += std::format(" {:X}", script);
+				for (auto& [script, message] : flight.messages)
+					messages += std::format(" {:X}:{:X}", script, message);
+				LOG_CORE(Info, "[LAND] removed {} after {:.2f} s, def {:X}, last ({:.2f}, {:.2f}, {:.2f}), scripts:{}, entries:{} ({})\n", id,
+					GetGameRuntimeSecs() - flight.born, flight.def, flight.position.X, flight.position.Y, flight.position.Z,
+					scripts, messages.empty() ? " -" : messages, state);
+			}
+			if (landing_auto() && flight.def && !flight.messages.empty()) {
+				auto owner = flight.owner ? GameEntityAdmin()->getEntById(flight.owner) : nullptr;
+				auto hero = owner ? hero_of(owner) : hero_of(GameEntityAdmin()->getLocalEnt());
+				auto res = try_load_resource(flight.def);
+				auto landed = res ? spawn(flight.def, res, flight.position, flight.rotation, owner, hero) : nullptr;
+				LOG_CORE(Info, "[LAND] auto landing {}: placed {:X} as {} at ({:.2f}, {:.2f}, {:.2f})\n", id, flight.def,
+					landed ? landed->entity_id : 0, flight.position.X, flight.position.Y, flight.position.Z);
+				if (landed)
+					for (auto& [script, message] : flight.messages)
+						s_pending_messages.push_back({ landed->entity_id, script, message });
+			}
+			it = s_scripted.erase(it);
 		}
 	}
 

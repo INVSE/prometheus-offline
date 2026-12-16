@@ -1130,6 +1130,37 @@ static void emulate_history_rewind(Entity* model, Component_23_Statescript* ss) 
 		s_position_history.pop_front();
 }
 
+//D.Va's mech destruction (Self-Destruct, health 0) leaves the player without a hero offline: the server spawned her
+//pilot (entity 0x40A) where the mech went down. Watch the local D.Va mech; when it dies or disappears, spawn the
+//pilot at its last position, the same way a hero change keeps its place.
+static uint32_t s_ejected_dva_mech = 0;
+static uint32_t s_last_dva_mech = 0;
+static Vector4 s_last_dva_position{}, s_last_dva_rotation{};
+static double s_dva_mech_gone_since = 0;
+
+static bool is_dva_mech(Entity* ent) {
+	if (!ent || IsBadReadPtr(ent->resload_entry, 8))
+		return false;
+	return ent->resload_entry->resource_id == DVA_MECH;
+}
+
+static void eject_dva_pilot() {
+	LOG_CORE(Info, "D.Va: mech destroyed, spawning pilot at ({:.2f}, {:.2f}, {:.2f})\n", s_last_dva_position.X, s_last_dva_position.Y, s_last_dva_position.Z);
+	s_keep_place = true;
+	s_kept_position = s_last_dva_position;
+	s_kept_position.W = 0;
+	s_kept_rotation = s_last_dva_rotation;
+	PrometheusSystem::instance()->DeleteLocalEnt();
+	auto hero_stu = stu_resources::GetByID(HERO_DVA);
+	auto entity = hero_stu ? hero_stu->to_editable().get_argument_resource("m_gameplayEntity") : nullptr;
+	__int64 pilot_def = entity && entity->has_resource() ? entity->resource_id : DVA_PILOT;
+	player_spawner spawner(hero_spawn_entity(HERO_DVA, pilot_def, true));
+	spawner.controller_info.heroid = HERO_DVA;
+	spawner.model_info.heroid = HERO_DVA;
+	spawner.spawn();
+	LOG_CORE(Info, "D.Va: pilot entity {:X} spawned\n", pilot_def);
+}
+
 void PrometheusSystem::OnTick(float tick) {
 	Entity* local_controller = _game_ea->getLocalEnt();
 	Entity* local_model = nullptr;
@@ -1163,6 +1194,34 @@ void PrometheusSystem::OnTick(float tick) {
 				trace_state_changes(ss);
 				finish_server_wait_states(ss);
 				emulate_history_rewind(local_model, ss);
+			}
+		}
+		if (is_dva_mech(local_model)) {
+			auto scene = local_model->getById<Component_1_SceneRendering>(1);
+			if (scene) {
+				s_last_dva_mech = local_model->entity_id;
+				s_last_dva_position = scene->position;
+				s_last_dva_rotation = scene->rotation;
+				s_dva_mech_gone_since = 0;
+			}
+			auto health = local_model->getById<Component_28_STUHealthComponent>(0x28);
+			if (health && health->vfptr->GetFullCurrentHealth(health) <= 0.01f && s_ejected_dva_mech != local_model->entity_id) {
+				s_ejected_dva_mech = local_model->entity_id;
+				eject_dva_pilot();
+				local_model = nullptr; //Deleted by the pilot spawn; not used again this tick
+			}
+		}
+		else if (!s_keep_place && s_last_dva_mech && s_ejected_dva_mech != s_last_dva_mech) {
+			auto player_info = local_controller->getById<Component_3F_PlayerInfo>(0x3F);
+			if (player_info && player_info->selected_heroid == HERO_DVA) {
+				double now = GetGameRuntimeSecs();
+				if (!s_dva_mech_gone_since)
+					s_dva_mech_gone_since = now;
+				if (now - s_dva_mech_gone_since > 0.15) {
+					s_ejected_dva_mech = s_last_dva_mech;
+					eject_dva_pilot();
+					local_controller = nullptr;
+				}
 			}
 		}
 	}

@@ -491,3 +491,19 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   demo state replicator). The spawner logs `Spawner: hero <id> health <h>/<a>/<s>`.
 - Not tested in game yet. Check: spawn a few heroes and compare the HUD health with the table; D.Va's mech should
   show 500 (100 + 400 armour). Values are the launch-era beta stats and may need corrections.
+
+## D.Va pilot and landing-projectile telemetry (2026-12-16)
+
+- `hero_spawn_entity` always picked the mech (`0x407`) for hero `0x7A`. It now takes a `pilot` flag and can return
+  the pilot (`0x40A`, `DVA_PILOT`). `lookup_hero_hp` takes the model entity id too: D.Va's pilot and mech share the
+  hero id, whose low byte `0x0A` collides with Widowmaker, so the pilot (150 health) and mech (100 + 400 armour) are
+  told apart by `spawn_info::resource_id`.
+- `PrometheusSystem::OnTick` watches the local D.Va mech (entity def `0x407`): when its full current health reaches
+  0, or the mech entity disappears for more than 0.15 s while D.Va is selected, it spawns the pilot at the mech's
+  last position/rotation using the existing keep-place path. Not tested in game yet.
+- Thrown items: `server_nodes.cpp` now has scripted-projectile telemetry (`PROMETHEUS_LANDING_TELEMETRY`, `[LAND]`
+  lines) recording entity def, script ids, entry game message ids, components and last position/rotation. With the
+  experimental `PROMETHEUS_LANDING_AUTO=1` a removed scripted projectile that listens for at least one game message
+  is spawned again at its last position and those messages are delivered to its scripts (same mechanism as Mei's
+  Blizzard drone), without needing its ids in `LANDING_PROJECTILES`. The table entries for Concussion Mine, Steel
+  Trap, Armor Pack and Sonic Arrow still need a client run to be added; this path is compile-checked only.

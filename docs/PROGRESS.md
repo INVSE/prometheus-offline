@@ -20,6 +20,8 @@ anything to do with anti-cheat. No game files are in this repository.
   *New, not tested in game yet.*
 - Per-hero health at spawn: the real health/armour/shield values (component 0x28) instead of the 169 placeholder,
   including D.Va's mech (100 health + 400 armour). *Compile-checked only, not tested in game yet.*
+- D.Va ejecting to her pilot (entity 0x40A, 150 health) when the mech is destroyed (health reaches 0 or the mech
+  entity disappears), placed where the mech was. *Compile-checked only, not tested in game yet.*
 
 **Weapons and abilities**
 - Projectiles (rockets, grenades, Fire Strike, Concussive Blast, Symmetra's orb) are created and explode.
@@ -41,12 +43,16 @@ anything to do with anti-cheat. No game files are in this repository.
 **Testing tools**
 - Auto Test plays every hero by itself, presses each ability and reports what reacts, with optional screenshots,
   aiming (`pitch=`, `yaw=`, `sweep=`), button sequences and projectile tracking.
+- Landing-projectile telemetry: `PROMETHEUS_LANDING_TELEMETRY=1` logs every scripted projectile's entity
+  definition, script ids, entry game messages, components and last position (`[LAND]` lines); the experimental
+  `PROMETHEUS_LANDING_AUTO=1` also places removed scripted projectiles again and delivers their entry messages.
 
 ## Not working yet
 
 - Ice Wall pillars and the Blizzard drone are invisible although they exist.
 - Thrown items vanish when they land instead of sticking: Junkrat's Concussion Mine and Steel Trap, Torbjorn's armor
-  pack, Hanzo's Sonic Arrow.
+  pack, Hanzo's Sonic Arrow. Their script/entity/message ids are not in the table yet; use the landing telemetry
+  above to capture them (`PROMETHEUS_LANDING_AUTO=1` is an experiment).
 - Some projectiles reportedly pass through walls (Pharah's rockets, Zarya's grenade and Graviton Surge); in tests in
   spawn rooms they hit the walls, so where this happens is not known yet.
 - Zarya's Graviton Surge sticks but shows no vortex.

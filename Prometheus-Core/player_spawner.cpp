@@ -12,7 +12,11 @@
 //from Sidiusz's PR saturn-xvi/prometheus#39, extended to D.Va's mech, which 0x7A spawns (hero_spawn_entity).
 struct hero_hp { int health, armour, shield; };
 
-static hero_hp lookup_hero_hp(__int64 heroid) {
+static hero_hp lookup_hero_hp(__int64 heroid, __int64 resource_id) {
+	//D.Va's pilot and mech share the hero id (0x7A) and its low byte collides with Widowmaker (0x0A), so tell them
+	//apart by the entity definition being spawned.
+	if (resource_id == DVA_PILOT) return { 150, 0, 0 }; // D.Va pilot
+	if (resource_id == DVA_MECH) return { 100, 400, 0 }; // D.Va mech
 	switch (heroid & 0xFF) {
 	case 0x42: return { 200, 0, 0 };   // McCree
 	case 0x29: return { 200, 0, 0 };   // Genji
@@ -30,7 +34,7 @@ static hero_hp lookup_hero_hp(__int64 heroid) {
 	case 0x40: return { 600, 0, 0 };   // Roadhog
 	case 0x09: return { 400, 100, 0 }; // Winston
 	case 0x68: return { 200, 0, 200 }; // Zarya
-	case 0x7a: return { 100, 400, 0 }; // D.Va (mech; the pilot is 0x40A, not spawned here)
+	case 0x7a: return { 100, 400, 0 }; // D.Va (fallback when the entity id is not known)
 	case 0x79: return { 200, 0, 0 };   // Lucio
 	case 0x04: return { 200, 0, 0 };   // Mercy
 	case 0x16: return { 100, 0, 100 }; // Symmetra
@@ -72,7 +76,7 @@ void player_spawner::modify_ent(spawn_info info, Entity* ent) {
 
 	Component_28_STUHealthComponent* health = ent->getById<Component_28_STUHealthComponent>(0x28);
 	if (health && info.set_health) {
-		auto hp = lookup_hero_hp(info.heroid);
+		auto hp = lookup_hero_hp(info.heroid, info.resource_id);
 		auto set_part = [](HealthPart& p, int amount) {
 			p.part_enabled = amount > 0 ? 1 : 0;
 			p.max_health = (float)amount;

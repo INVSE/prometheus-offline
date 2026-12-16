@@ -299,6 +299,7 @@ namespace server_nodes {
 		if (auto scene = ent->getById<Component_1_SceneRendering>(1)) {
 			scene->SetPosRotation(Vector4(position.X, position.Y, position.Z, 0), rotation);
 			scene->SetScale(Vector4(1, 1, 1, 1));
+			scene->SetVisible();
 			if (env_enabled("PROMETHEUS_TRACE_CREATED")) {
 				std::string components;
 				for (int i = 0; i < ent->component_list.num - 1; i++)
@@ -461,6 +462,27 @@ namespace server_nodes {
 		int tries = 0;
 	};
 	static std::vector<PendingMessage> s_pending_messages{};
+
+	int broadcast_game_message(__int64 message) {
+		if (!GameEntityAdmin())
+			return 0;
+		std::vector<uint32_t> ids;
+		for (auto ent : *GameEntityAdmin())
+			if (ent)
+				ids.push_back(ent->entity_id);
+		int delivered = 0;
+		for (auto id : ids) {
+			auto ent = GameEntityAdmin()->getEntById(id);
+			auto ss = ent ? ent->getById<Component_23_Statescript>(0x23) : nullptr;
+			if (!ss)
+				continue;
+			for (auto inst : ss->ss_inner)
+				if (inst && inst->graph)
+					delivered += deliver_game_message(inst, message);
+		}
+		LOG_CORE(Info, "[NODES] broadcast game message {:X}: {} entries\n", message, delivered);
+		return delivered;
+	}
 
 	//Telemetry and an experimental fallback for scripted projectiles that are not in LANDING_PROJECTILES yet (thrown
 	//items such as Junkrat's Concussion Mine/Steel Trap, Torbjorn's armor pack, Hanzo's Sonic Arrow). We do not have
@@ -1035,11 +1057,11 @@ namespace server_nodes {
 		create_entity(inst, node);
 	}
 
-	//STUStatescriptActionSendGameMessage (type hash CRC32 of its lowercase name; implementation 0xD794F0): the client
-	//delivers only to the local player's own scripts and drops other targets. With PROMETHEUS_FORWARD_GAME_MESSAGES
-	//set, evaluate m_gameMessage and the target entity field (m_targetEntity/m_target/m_entity) and deliver to the
-	//target's scripts too. Experimental: the field names are from OWLib's hash list, not verified in a client run.
-	static constexpr unsigned NODE_SEND_GAME_MESSAGE = 0x8B6A3312;
+	//STUStatescriptActionSendGameMessage (type hash 0x4E83BC01; implementation 0xD794F0): the client delivers only to
+	//the local player's own scripts and drops other targets. With PROMETHEUS_FORWARD_GAME_MESSAGES set, deliver to
+	//the target entity field (m_targetEntity/m_target/m_entity) too. Experimental: target field names are from
+	//OWLib's hash list, not verified in a client run.
+	static constexpr unsigned NODE_SEND_GAME_MESSAGE = 0x4E83BC01;
 	static constexpr const char* SEND_MESSAGE_TARGET_FIELDS[] = { "m_targetEntity", "m_target", "m_entity" };
 
 	static bool forward_game_messages() {
@@ -1073,8 +1095,11 @@ namespace server_nodes {
 		if (s_pending_forwards.size() >= MAX_PENDING_FORWARDS)
 			return;
 		auto editable = node->graph_node.base.to_editable();
-		StatescriptPrimitive message{};
-		if (!eval(inst, editable, "m_gameMessage", message) || message.type == 0)
+		//m_gameMessage is a STUGameMessageRef resource reference, not a config var to evaluate (same as EntryGameMessage).
+		auto message_field = field_object(editable, "m_gameMessage").get_runtime_root();
+		auto message_ref = message_field.valid() ? message_field.get_argument_resource("m_gameMessage") : nullptr;
+		__int64 message = message_ref ? message_ref->resource_id : 0;
+		if (!message)
 			return;
 		uint32_t local_hero = 0, local_controller = 0;
 		if (auto controller = GameEntityAdmin()->getLocalEnt()) {
@@ -1090,7 +1115,7 @@ namespace server_nodes {
 			if (id == local_hero || id == local_controller)
 				continue; //The client's own implementation already delivers these
 			if (s_pending_forwards.size() < MAX_PENDING_FORWARDS)
-				s_pending_forwards.push_back({ id, message.value, inst->script_id, field });
+				s_pending_forwards.push_back({ id, message, inst->script_id, field });
 		}
 	}
 
@@ -1128,6 +1153,7 @@ namespace server_nodes {
 	static constexpr unsigned NODE_PLAY_SCRIPT = 0xF9EF59A6;
 	static constexpr unsigned NODE_ENTRY_PLAY_SCRIPT = 0x46C48944;
 	static constexpr unsigned NODE_ENTRY_DEFAULT = 0x2F937AE3; //STUStatescriptEntry
+	static constexpr unsigned NODE_STATE_ANIM = 0x7FB4BF64;    //STUStatescriptStateAnim
 	static constexpr unsigned FIELD_PARAM_ID = 0xC76B6366;
 
 	struct PendingPlay {
@@ -1295,6 +1321,39 @@ namespace server_nodes {
 			s_script = env && *env ? std::stoll(env, nullptr, 16) : 0;
 		}
 		return s_script;
+	}
+
+	//StatescriptState_StartState (+0xF495C0): STUStatescriptStateAnim (0x7FB4BF64, Mei's Ice Wall pillar rise node 19)
+	//skips BuildAnimParams/ApplyAnim on the client when (state+0x44 & 7) == *(u16*)(state+0xF0) (0 == 0). Seed 8 so the
+	//native start applies the animation; if anim_handle (+0xD8) is still -1 afterwards, call BuildAnimParams (+0x10A5550)
+	//and ApplyAnim (+0x10A4F20) explicitly, as the server would. From the public Heracles 0.8 notes.
+	static constexpr __int64 RVA_STATE_START = 0xF495C0;
+	using StateStartFn = uint32_t(__fastcall*)(StatescriptState*, uint64_t);
+	static StateStartFn s_state_start_orig = nullptr;
+
+	static uint32_t __fastcall state_start_hook(StatescriptState* state, uint64_t a2) {
+		bool anim = false;
+		if (state && !IsBadReadPtr(state, 0x100) && state->ss_instance && state->ss_instance->graph) {
+			auto stu = state->ss_instance->graph->STUFromState(state);
+			if (stu && node_type((STUStatescriptBase*)stu) == NODE_STATE_ANIM) {
+				anim = true;
+				*(uint16_t*)((char*)state + 0xF0) = 8;
+			}
+		}
+		uint32_t result = s_state_start_orig(state, a2);
+		if (anim && state && !IsBadReadPtr(state, 0x100)) {
+			int anim_handle = *(int32_t*)((char*)state + 0xD8);
+			if (anim_handle == -1) {
+				uint8_t anim_params[0x40]{};
+				((void(__fastcall*)(StatescriptState*, void*))(globals::gameBase + 0x10A5550))(state, anim_params);
+				((void(__fastcall*)(StatescriptState*, void*))(globals::gameBase + 0x10A4F20))(state, anim_params);
+				*(uint16_t*)((char*)state + 0xF0) = *(uint16_t*)((char*)state + 0x44) & 7;
+				anim_handle = *(int32_t*)((char*)state + 0xD8);
+				LOG_CORE(Info, "[NODES] anim state applied for script {:X} state {}: handle {}\n", state->ss_instance ? state->ss_instance->script_id : 0,
+					state->idx_in_m_states, anim_handle);
+			}
+		}
+		return result;
 	}
 
 	static char __fastcall traverse_link_hook(__int64 from_impl, StatescriptInstance* inst, STUStatescriptBase* from, __int64 a4, __int64 plug, int a6) {
@@ -1790,5 +1849,7 @@ namespace server_nodes {
 		MH_VERIFY(MH_EnableHook((PVOID)(globals::gameBase + RVA_ENTITY_RUNS_NODE)));
 		MH_VERIFY(MH_CreateHook((PVOID)(globals::gameBase + RVA_ENTITY_LOCALLY_CONTROLLED), (LPVOID)entity_locally_controlled_hook, (PVOID*)&s_entity_locally_controlled_orig));
 		MH_VERIFY(MH_EnableHook((PVOID)(globals::gameBase + RVA_ENTITY_LOCALLY_CONTROLLED)));
+		MH_VERIFY(MH_CreateHook((PVOID)(globals::gameBase + RVA_STATE_START), (LPVOID)state_start_hook, (PVOID*)&s_state_start_orig));
+		MH_VERIFY(MH_EnableHook((PVOID)(globals::gameBase + RVA_STATE_START)));
 	}
 }

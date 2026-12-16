@@ -545,3 +545,27 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
 - Not yet: AI movement/aim/fire and offline damage application (`StateModifyHealth 619D9E95` has no client
   implementation). Public Heracles 0.8 notes confirm the remote-player spawn recipe and add offline hitscan damage
   authority as a later step.
+
+## Combat, respawn and ability fixes (2026-12-17, wave 2)
+
+- `HealthPart` stride fixed to `0x14` (was `0x20`, so only pool `[0]` was valid); added `CalcTotalCurrentHealth` /
+  `CalcTotalMaxHealth` on `Component_28_STUHealthComponent`. `player_spawner` now supports explicit placement
+  (`set_position`, `spawn_position`, `spawn_rotation`): InitData before `Spawn`, then scene transform, both
+  `Component_15` movement states, `Component_12::PasteMovementState`, and `SetVisible`.
+- `SetVisible`/`SetInvisible` names in `Component_1_SceneRendering` were inverted; corrected and the Entity Window
+  checkbox updated. `server_nodes::spawn()` now calls `SetVisible` explicitly (removes the invisible flags).
+- Offline hitscan damage: hook at `0xD45240` (`ExecuteShotRaycast`, flag 1 local fire) runs a capsule raycast per
+  pellet against other-team models with components `0x15`/`0x28`, applies shield->armour->health damage (OW1 armour
+  mitigation) and logs `[DUMMY_HIT]`. Base damage is currently 6 per pellet (Tracer) for testing; per-hero table is
+  a later step. Bots read `CalcTotalCurrentHealth` and sync health/alive vars to their statescript.
+- Local death/respawn: a dead local model (health <= 0, excluding D.Va's mech when the pilot loads) starts a 2 s
+  timer; `respawn_local_hero` removes the controller/model and spawns the saved hero at the map spawn point via
+  `find_spawn_point`. F9 damages the local model by 50, Shift+F9 kills it. `_newly_added_entities` is purged in
+  `DeleteLocalEnt` to avoid dangling controllers.
+- Corrected `STUStatescriptActionSendGameMessage` type hash from `0x8B6A3312` (that is the server TurretUpgrade
+  state) to `0x4E83BC01`, and read its `m_gameMessage` as a resource reference (not an evaluated config var).
+- Ice Wall anim: added hook at `0xF495C0` (`StatescriptState_StartState`) for `STUStatescriptStateAnim 0x7FB4BF64`:
+  pre-seed `word_F0 = 8`, and if `anim_handle (+0xD8) == -1` after start, call `BuildAnimParams (0x10A5550)` and
+  `ApplyAnim (0x10A4F20)` explicitly (from Heracles). This is the animation part that actually raises the pillar.
+- Added `server_nodes::broadcast_game_message(message)` (deliver to every statescript instance of every loaded
+  entity), not wired to a match flow yet.

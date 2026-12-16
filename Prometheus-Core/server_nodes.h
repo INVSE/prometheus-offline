@@ -14,4 +14,7 @@ namespace server_nodes {
 
 	//Called for every projectile a weapon volley creates (Mei's Blizzard drone lands with the server's help).
 	void projectile_created(Entity* projectile);
+
+	//Delivers a game message to every statescript instance on every loaded game entity (the server's broadcast).
+	int broadcast_game_message(__int64 message);
 }

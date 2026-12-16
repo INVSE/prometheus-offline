@@ -832,6 +832,157 @@ static __int64 __fastcall create_projectile_hook(__int64* callbacks, void* shot,
 	return projectile;
 }
 
+//Offline hitscan damage authority for enemy dummies. The client only queues shot claims; damage to Component_28
+//is applied by the server. For each pellet of a local shot, ray-test the capsule of every other-team hero model and
+//subtract from its shield/armour/health pools (same approach as the public Heracles 0.8 revival notes).
+static float Dot3v(const Vector4& a, const Vector4& b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }
+static Vector4 Sub3v(const Vector4& a, const Vector4& b) { Vector4 r{}; r.X = a.X - b.X; r.Y = a.Y - b.Y; r.Z = a.Z - b.Z; return r; }
+static Vector4 MulAdd3v(const Vector4& a, const Vector4& d, float t) { Vector4 r{}; r.X = a.X + d.X * t; r.Y = a.Y + d.Y * t; r.Z = a.Z + d.Z * t; return r; }
+
+static float ClosestSegSegv(const Vector4& p1, const Vector4& q1, const Vector4& p2, const Vector4& q2, float& s, float& t) {
+	Vector4 d1 = Sub3v(q1, p1), d2 = Sub3v(q2, p2), r = Sub3v(p1, p2);
+	float a = Dot3v(d1, d1), e = Dot3v(d2, d2), f = Dot3v(d2, r);
+	auto clamp01 = [](float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); };
+	if (a <= 1e-6f && e <= 1e-6f) { s = t = 0.f; return Dot3v(r, r); }
+	if (a <= 1e-6f) {
+		s = 0.f;
+		t = clamp01(f / e);
+	}
+	else {
+		float c = Dot3v(d1, r);
+		if (e <= 1e-6f) {
+			t = 0.f;
+			s = clamp01(-c / a);
+		}
+		else {
+			float b = Dot3v(d1, d2), denom = a * e - b * b;
+			s = (denom != 0.f) ? clamp01((b * f - c * e) / denom) : 0.f;
+			t = (b * s + f) / e;
+			if (t < 0.f) {
+				t = 0.f;
+				s = clamp01(-c / a);
+			}
+			else if (t > 1.f) {
+				t = 1.f;
+				s = clamp01((b - c) / a);
+			}
+		}
+	}
+	Vector4 c1 = MulAdd3v(p1, d1, s), c2 = MulAdd3v(p2, d2, t);
+	Vector4 diff = Sub3v(c1, c2);
+	return Dot3v(diff, diff);
+}
+
+static float ApplyDamageToHealthComponent(Component_28_STUHealthComponent* c28, float dmg) {
+	HealthPart* pools[3] = { c28->shield_health, c28->armour_health, c28->normal_health };
+	for (int p_idx = 0; p_idx < 3; p_idx++) {
+		HealthPart* pool = pools[p_idx];
+		bool is_armour = (p_idx == 1);
+		for (int i = 0; i < 0x10 && dmg > 0.f; i++) {
+			if (!pool[i].part_enabled || pool[i].curr_health <= 0.f)
+				continue;
+			float eff_dmg = is_armour ? (dmg - ((dmg * 0.5f < 5.0f) ? (dmg * 0.5f) : 5.0f)) : dmg;
+			if (eff_dmg <= 0.f)
+				break;
+			if (pool[i].curr_health >= eff_dmg) {
+				pool[i].curr_health -= eff_dmg;
+				dmg = 0.f;
+			}
+			else {
+				float absorbed_ratio = pool[i].curr_health / eff_dmg;
+				pool[i].curr_health = 0.f;
+				dmg *= (1.0f - absorbed_ratio);
+			}
+		}
+	}
+	return c28->CalcTotalCurrentHealth();
+}
+
+static void emulate_dummy_hitscan_damage(uintptr_t shot_ctx) {
+	static bool s_enabled = [] {
+		auto env = getenv("PROMETHEUS_DUMMY_DAMAGE");
+		return !env || !*env || std::string(env) != "0";
+	}();
+	if (!s_enabled || !shot_ctx || IsBadReadPtr((void*)shot_ctx, 0xF0))
+		return;
+	Entity* shooter = *(Entity**)(shot_ctx + 0x08);
+	if (!shooter || IsBadReadPtr(shooter, sizeof(Entity)))
+		return;
+	EntityAdminBase* ea = GameEntityAdmin();
+	if (!ea || !ea->local_entid)
+		return;
+	Entity* ctrl = ea->getLocalEnt();
+	auto* c20 = ctrl ? ctrl->getById<Component_20_ModelReference>(0x20) : nullptr;
+	uint32_t shooter_id = shooter->entity_id;
+	if (!c20 || (shooter_id != c20->cam_attach_entid && shooter_id != c20->aim_entid))
+		return;
+	auto* shooter_c10 = shooter->getById<Component_10_FilterBits>(0x10);
+	uint64_t shooter_team = shooter_c10 ? shooter_c10->filter_bits : 0;
+	uintptr_t rec = *(uintptr_t*)(shot_ctx + 0xE0);
+	int32_t n = *(int32_t*)(shot_ctx + 0xE8);
+	if (!rec || n <= 0 || n > 64 || IsBadReadPtr((void*)rec, (size_t)n * 0x20))
+		return;
+	Vector4 orig = *(Vector4*)(shot_ctx + 0x60);
+	constexpr float kRange = 100.f, kRadius = 0.40f, kFootOff = 0.25f, kHeadOff = 1.45f, kCritY = 1.30f;
+	for (int32_t p = 0; p < n; p++) {
+		Vector4 dir = *(Vector4*)(rec + (uintptr_t)p * 0x20);
+		float len = sqrtf(Dot3v(dir, dir));
+		if (len < 1e-4f)
+			continue;
+		dir.X /= len; dir.Y /= len; dir.Z /= len;
+		Vector4 ray_end = MulAdd3v(orig, dir, kRange);
+		Entity* best = nullptr;
+		float best_t = 2.f, best_hit_y = 0.f, best_base_y = 0.f;
+		for (Entity* ent : *ea) {
+			if (!ent || ent == shooter || ent->entity_id == c20->aim_entid || ent->entity_id == c20->cam_attach_entid)
+				continue;
+			if (!ent->hasComponent(0x15) || !ent->hasComponent(0x28))
+				continue;
+			auto* c10 = ent->getById<Component_10_FilterBits>(0x10);
+			uint64_t st = shooter_team & 0x3C0000ULL, tt = c10 ? (c10->filter_bits & 0x3C0000ULL) : 0;
+			if (st && tt && st == tt)
+				continue;
+			auto* c1 = ent->getById<Component_1_SceneRendering>(1);
+			auto* c28 = ent->getById<Component_28_STUHealthComponent>(0x28);
+			if (!c1 || !c28 || c28->CalcTotalCurrentHealth() <= 0.f)
+				continue;
+			Vector4 base = c1->position;
+			Vector4 a = base, b = base;
+			a.Y += kFootOff;
+			b.Y += kHeadOff;
+			float s = 0.f, t = 0.f;
+			float d2 = ClosestSegSegv(orig, ray_end, a, b, s, t);
+			if (d2 <= kRadius * kRadius && s < best_t) {
+				best = ent;
+				best_t = s;
+				best_base_y = base.Y;
+				best_hit_y = orig.Y + dir.Y * kRange * s;
+			}
+		}
+		if (!best)
+			continue;
+		auto* c28 = best->getById<Component_28_STUHealthComponent>(0x28);
+		bool crit = (best_hit_y - best_base_y) >= kCritY;
+		float dmg = 6.0f * (crit ? 2.f : 1.f);
+		*(int32_t*)((char*)c28 + 0x14) = 1;
+		float hp = ApplyDamageToHealthComponent(c28, dmg);
+		if (hp <= 0.f) {
+			if (auto* c1 = best->getById<Component_1_SceneRendering>(1))
+				*(uint32_t*)((char*)c1 + 0x1B8) &= ~0x10000u;
+		}
+		LOG_CORE(Info, "[DUMMY_HIT] hit {} for {:.1f}{} -> HP {:.1f} (dist {:.1f}m)\n", best->entity_id, dmg, crit ? " CRIT" : "", hp, best_t * kRange);
+	}
+}
+
+static constexpr __int64 RVA_EXECUTE_SHOT_RAYCAST = 0xD45240;
+using ExecuteShotRaycastFn = void(__fastcall*)(uintptr_t shot_ctx, uint8_t flag);
+static ExecuteShotRaycastFn s_execute_shot_raycast_orig = nullptr;
+static void __fastcall execute_shot_raycast_hook(uintptr_t shot_ctx, uint8_t flag) {
+	s_execute_shot_raycast_orig(shot_ctx, flag);
+	if (flag == 1)
+		emulate_dummy_hitscan_damage(shot_ctx);
+}
+
 //Volleys started by an ability's script (Concussive Blast, Fire Strike, Symmetra's orb) never fired. Their shots
 //need two things the server provides:
 //- The weapon state start (0x1077B30, the volley's on-start) ends the state at once unless bit 3 of the script
@@ -1183,9 +1334,56 @@ static bool eject_dva_pilot() {
 	return true;
 }
 
+//Local hero death/respawn: a dead local model triggers a short timer, then the controller/model are removed (same
+//as a hero change) and the hero is spawned again from the saved hero id at the map spawn point. D.Va's mech death is
+//handled by eject_dva_pilot(); a dead pilot comes here and spawns a fresh mech.
+static constexpr double RESPAWN_DELAY_SECS = 2.0;
+static constexpr double RESPAWN_RETRY_SECS = 1.0;
+static double s_respawn_at = 0;
+static uint32_t s_dead_controller_id = 0;
+static __int64 s_respawn_hero_id = 0;
+
+float PrometheusSystem::respawn_remaining() {
+	if (!s_respawn_at)
+		return 0.f;
+	double left = s_respawn_at - GetGameRuntimeSecs();
+	return left > 0 ? (float)left : 0.f;
+}
+
+static bool respawn_local_hero(__int64 hero_id) {
+	if (!hero_id)
+		return false;
+	auto hero = stu_resources::GetByID(hero_id);
+	auto entity = hero ? hero->to_editable().get_argument_resource("m_gameplayEntity") : nullptr;
+	if (!entity || !entity->has_resource())
+		return false;
+	__int64 model_def = hero_spawn_entity(hero_id, entity->resource_id);
+	if (!try_load_resource(model_def))
+		return false;
+	Vector4 spawn_pos{}, spawn_rot{};
+	if (find_spawn_point(spawn_pos, spawn_rot)) {
+		s_keep_place = true;
+		s_kept_position = spawn_pos;
+		s_kept_rotation = spawn_rot;
+	}
+	PrometheusSystem::instance()->DeleteLocalEnt();
+	player_spawner spawner(model_def);
+	spawner.controller_info.heroid = hero_id;
+	spawner.model_info.heroid = hero_id;
+	auto spawned = spawner.spawn();
+	if (!spawned.first || !spawned.second) {
+		LOG_CORE(Error, "Respawn: hero {:X} spawn failed (controller {:#x}, model {:#x})\n", hero_id, (uintptr_t)spawned.first, (uintptr_t)spawned.second);
+		s_keep_place = false;
+		return false;
+	}
+	LOG_CORE(Info, "Respawn: hero {:X} spawned (controller {}, model {})\n", hero_id, spawned.first->entity_id, spawned.second->entity_id);
+	return true;
+}
+
 void PrometheusSystem::OnTick(float tick) {
 	Entity* local_controller = _game_ea->getLocalEnt();
 	Entity* local_model = nullptr;
+	float local_health = -1.f;
 
 	if (local_controller) {
 		if (local_controller->entity_id != s_dva_seen_controller) {
@@ -1203,6 +1401,7 @@ void PrometheusSystem::OnTick(float tick) {
 				if (ss && health_stru) {
 					float health = health_stru->vfptr->GetFullCurrentHealth(health_stru);
 					float health_max = health_stru->vfptr->GetFullMaxHealth(health_stru);
+					local_health = health;
 
 					StatescriptPrimitive health_cv{};
 					health_cv.type = StatescriptPrimitive_FLT;
@@ -1272,6 +1471,39 @@ void PrometheusSystem::OnTick(float tick) {
 		}
 	}
 
+	//Death timer. D.Va's mech usually ejects to the pilot above; if the pilot cannot be spawned it falls through here.
+	if (local_controller && local_model && local_health >= 0.f && local_health <= 0.01f &&
+		!(is_dva_mech(local_model) && try_load_resource(DVA_PILOT))) {
+		if (!s_respawn_at) {
+			s_respawn_at = GetGameRuntimeSecs() + RESPAWN_DELAY_SECS;
+			s_dead_controller_id = local_controller->entity_id;
+			auto info = local_controller->getById<Component_3F_PlayerInfo>(0x3F);
+			s_respawn_hero_id = info ? info->selected_heroid : 0;
+			if (!s_respawn_hero_id)
+				s_respawn_hero_id = quick_play::selected_hero();
+			auto scene = local_model->getById<Component_1_SceneRendering>(1);
+			if (scene)
+				LOG_CORE(Info, "Respawn: hero {:X} died at ({:.2f}, {:.2f}, {:.2f}), respawn in {:.1f}s\n", s_respawn_hero_id,
+					scene->position.X, scene->position.Y, scene->position.Z, RESPAWN_DELAY_SECS);
+		}
+	}
+	if (s_respawn_at) {
+		if (local_controller && local_controller->entity_id != s_dead_controller_id)
+			s_respawn_at = 0; //Another hero was spawned (hero select, Quick Play, map change)
+		else if (local_controller && local_health > 0.01f)
+			s_respawn_at = 0; //Alive again
+		else if (GetGameRuntimeSecs() >= s_respawn_at) {
+			if (respawn_local_hero(s_respawn_hero_id)) {
+				s_respawn_at = 0;
+				local_model = nullptr;
+				local_controller = nullptr;
+			}
+			else {
+				s_respawn_at = GetGameRuntimeSecs() + RESPAWN_RETRY_SECS;
+			}
+		}
+	}
+
 	static bool s_applied_timed_wait_hook = false;
 	if (!s_applied_timed_wait_hook) {
 		s_applied_timed_wait_hook = true;
@@ -1281,6 +1513,8 @@ void PrometheusSystem::OnTick(float tick) {
 		MH_VERIFY(MH_EnableHook((PVOID)(globals::gameBase + RVA_CAN_CHANGE_HERO)));
 		MH_VERIFY(MH_CreateHook((PVOID)(globals::gameBase + RVA_CREATE_PROJECTILE), (LPVOID)create_projectile_hook, (PVOID*)&s_create_projectile_orig));
 		MH_VERIFY(MH_EnableHook((PVOID)(globals::gameBase + RVA_CREATE_PROJECTILE)));
+		MH_VERIFY(MH_CreateHook((PVOID)(globals::gameBase + RVA_EXECUTE_SHOT_RAYCAST), (LPVOID)execute_shot_raycast_hook, (PVOID*)&s_execute_shot_raycast_orig));
+		MH_VERIFY(MH_EnableHook((PVOID)(globals::gameBase + RVA_EXECUTE_SHOT_RAYCAST)));
 		MH_VERIFY(MH_CreateHook((PVOID)(globals::gameBase + RVA_VOLLEY_UPDATE), (LPVOID)volley_update_hook, (PVOID*)&s_volley_update_orig));
 		MH_VERIFY(MH_EnableHook((PVOID)(globals::gameBase + RVA_VOLLEY_UPDATE)));
 		MH_VERIFY(MH_CreateHook((PVOID)(globals::gameBase + RVA_WEAPON_STATE_START), (LPVOID)weapon_state_start_hook, (PVOID*)&s_weapon_state_start_orig));
@@ -1611,6 +1845,22 @@ void PrometheusSystem::OnTick(float tick) {
 						script->ToggleState(17); //toggle_map logical button does not work
 					}
 				}
+			}
+		}
+
+		//F9: damage the local hero by 50 (Shift+F9: kill) to test death/respawn; offline nothing else hurts him.
+		if (ImGui::IsKeyPressed(ImGuiKey_F9, false) && local_model) {
+			if (auto h = local_model->getById<Component_28_STUHealthComponent>(0x28)) {
+				float dmg = ImGui::IsKeyDown(ImGuiKey_LeftShift) ? 1e9f : 50.f;
+				auto hurt = [dmg](HealthPart* parts, int n) {
+					for (int i = 0; i < n; i++)
+						if (parts[i].part_enabled)
+							parts[i].curr_health = parts[i].curr_health > dmg ? parts[i].curr_health - dmg : 0.f;
+				};
+				hurt(h->normal_health, 16);
+				hurt(h->armour_health, 16);
+				hurt(h->shield_health, 16);
+				LOG_CORE(Info, "Debug: hurt model {} by {:.0f}, health now {:.0f}\n", local_model->entity_id, dmg, h->CalcTotalCurrentHealth());
 			}
 		}
 

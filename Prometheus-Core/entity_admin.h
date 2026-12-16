@@ -7,6 +7,7 @@
 #include <map>
 #include <vector>
 #include <mutex>
+#include <algorithm>
 #include <Components/Component.h>
 
 struct Component_2_AssetManager;
@@ -193,11 +194,13 @@ struct HealthPart {
         int part_enabled;
         STRUCT_PLACE(float, max_health, 4);
         STRUCT_PLACE(float, curr_health, 8);
+        STRUCT_PLACE(int, field_C, 0x0C);
         STRUCT_PLACE(char, field_10, 0x10);
         STRUCT_PLACE(char, some_other_flag, 0x11);
-        STRUCT_PLACE(__int64, field_12, 0x12);
+        STRUCT_PLACE(short, field_12, 0x12);
     };
 };
+static_assert(sizeof(HealthPart) == 0x14, "HealthPart stride must be 0x14");
 
 struct Component_28_STUHealthComponent;
 struct STUHealthComponent_vt {
@@ -224,6 +227,26 @@ struct Component_28_STUHealthComponent {
         STRUCT_PLACE_ARRAY(HealthPart, armour_health, 0x10, 0x1D8);
         STRUCT_PLACE_ARRAY(HealthPart, shield_health, 0x10, 0x318);
     };
+
+    float CalcTotalCurrentHealth() const {
+        float total = 0.f;
+        for (int i = 0; i < 0x10; i++) {
+            if (normal_health[i].part_enabled) total += normal_health[i].curr_health;
+            if (armour_health[i].part_enabled) total += armour_health[i].curr_health;
+            if (shield_health[i].part_enabled) total += shield_health[i].curr_health;
+        }
+        return total;
+    }
+
+    float CalcTotalMaxHealth() const {
+        float total = 0.f;
+        for (int i = 0; i < 0x10; i++) {
+            if (normal_health[i].part_enabled) total += normal_health[i].max_health;
+            if (armour_health[i].part_enabled) total += armour_health[i].max_health;
+            if (shield_health[i].part_enabled) total += shield_health[i].max_health;
+        }
+        return total;
+    }
 };
 
 enum class WalkDirectionLR : unsigned char {
@@ -427,13 +450,13 @@ struct Component_1_SceneRendering {
         func(this, flag);
     }
 
-    //From 0xd5b460
-    void SetInvisible() {
+    //From 0xd5b460: removing these two flags makes the entity visible (their names were inverted before).
+    void SetVisible() {
         RemoveFlag(0x200000000000LL);
         RemoveFlag(0x8000);
     }
 
-    void SetVisible() {
+    void SetInvisible() {
         AddFlag(0x200000000000LL);
         AddFlag(0x8000);
     }
@@ -1052,6 +1075,7 @@ class PrometheusSystem {
     static View* deallocate_view_hook(View*, char);
 public:
     static PrometheusSystem* create(EntityAdminBase* ea);
+    static float respawn_remaining();
 
     static PrometheusSystem* instance() {
         return s_instance;
@@ -1060,6 +1084,11 @@ public:
     void DeleteLocalEnt() {
         auto local_ent = _game_ea->getLocalEnt();
         if (local_ent) {
+            //The end-of-tick _newly_added_entities loop dereferences controllers without validity checks; purge here
+            //so a deleted controller can never be left dangling in that list.
+            _newly_added_entities.erase(
+                std::remove(_newly_added_entities.begin(), _newly_added_entities.end(), local_ent),
+                _newly_added_entities.end());
             for (int i = 0; i < _local_controller_entities.num; i++) {
                 if (_local_controller_entities.ptr[i] == local_ent) {
                     _local_controller_entities.remove_item(i--);

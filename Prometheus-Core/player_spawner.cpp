@@ -6,6 +6,7 @@
 #include "StatescriptVar.h"
 #include "Logs/Logs.h"
 #include "STU_Editable.h"
+#include "MovementState.h"
 
 //Health at spawn. The client takes hero stats from the CDN, which is not available offline, so the spawner
 //has to seed component 0x28 itself. Values from the 0.8 beta hero stats (health, armor, shield); the idea is
@@ -179,6 +180,14 @@ Entity* player_spawner::spawn_ent(spawn_info& info) {
 		return nullptr;
 	}
 	auto spawner = EntityLoader::Create(info.resource_id, res_ptr, info.load_2f_33, info.load_3f);
+	std::unique_ptr<Component_1_SceneRendering::InitData> init;
+	if (info.set_position) {
+		init = std::make_unique<Component_1_SceneRendering::InitData>();
+		init->position = info.spawn_position;
+		init->rotation = info.spawn_rotation;
+		init->scale = Vector4(1, 1, 1, 1);
+		spawner->loader_entries[1].init_data = (__int64)init.get();
+	}
 	for (auto additional : info.additional_compids) {
 		auto spawner_elem = &spawner->loader_entries[additional.component_id];
 		spawner_elem->component_id = additional.component_id;
@@ -193,6 +202,38 @@ Entity* player_spawner::spawn_ent(spawn_info& info) {
 	}
 	spawner->aplist_extra = info.skin_theme_id;
 	return spawner->Spawn(GameEntityAdmin());
+}
+
+//Places a freshly spawned non-local hero model: scene transform, both character-mover states, and the movement
+//state component (PasteMovementState) so the first simulation tick does not snap it back to the origin.
+static void place_spawned_model(Entity* ent, const Vector4& position, const Vector4& rotation) {
+	if (!ent)
+		return;
+	Vector4 rot = rotation;
+	if (rot.X == 0 && rot.Y == 0 && rot.Z == 0 && rot.W == 0)
+		rot.W = 1;
+	if (auto c1 = ent->getById<Component_1_SceneRendering>(1)) {
+		c1->SetScale(Vector4(1, 1, 1, 1));
+		c1->SetPosRotation(position, rot);
+		c1->SetVisible();
+	}
+	if (auto c15 = ent->getById<Component_15_STUCharacterMoverComponent>(0x15)) {
+		c15->movement_state_1.absolute_position = position;
+		c15->movement_state_1.rotation_quaternion = rot;
+		c15->movement_state_2.absolute_position = position;
+		c15->movement_state_2.rotation_quaternion = rot;
+	}
+	if (auto c12 = ent->getById<Component_12_STUMovementStateComponent>(0x12)) {
+		c12->mov_state.absolute_position = position;
+		c12->mov_state.rotation_quaternion = rot;
+		if (c12->mov_state.command_frame <= 0) {
+			auto timing = GameEntityAdmin() ? GameEntityAdmin()->GameEA_timing : nullptr;
+			c12->mov_state.command_frame = timing ? timing->tick_count : 1;
+		}
+		auto create_rot_matrix = (void(__fastcall*)(MovementState*, Matrix4x4*))(globals::gameBase + 0x102a610);
+		create_rot_matrix(&c12->mov_state, &c12->mov_state.rotation_matrix);
+		c12->PasteMovementState(&c12->mov_state);
+	}
 }
 
 void player_spawner::template_localPlayer() {
@@ -228,5 +269,7 @@ std::pair<Entity*, Entity*> player_spawner::spawn() {
 	//model_entity.latest_entid = m_ent->entity_id;
 	modify_ent(controller_info, controller_ent);
 	modify_ent(model_info, model_ent);
+	if (model_info.set_position)
+		place_spawned_model(model_ent, model_info.spawn_position, model_info.spawn_rotation);
 	return { controller_ent, model_ent };
 }

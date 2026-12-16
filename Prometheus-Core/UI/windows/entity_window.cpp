@@ -210,10 +210,10 @@ void entity_window::render_entity(Entity* ent, int depth) {
 
 		if (ImGui::Checkbox("Is Visible", &is_visible)) {
 			if (is_visible) {
-				sceneRendering->SetInvisible();
+				sceneRendering->SetVisible();
 			}
 			else {
-				sceneRendering->SetVisible();
+				sceneRendering->SetInvisible();
 			}
 		}
 

@@ -54,7 +54,11 @@ anything to do with anti-cheat. No game files are in this repository.
   `PROMETHEUS_FORWARD_GAME_MESSAGES=1` forwards `ActionSendGameMessage` to its non-local target entity's scripts
   (e.g. gameplay scripts talking to a created deployable). Both are off by default and compile-checked only.
 - Static enemy dummies: Play menu > "Spawn enemy dummy (Tracer)" / "Clear dummies" (`bots.cpp`). *Compile-checked
-  only, not tested in game yet; no bot AI and no offline damage path yet.*
+  only, not tested in game yet; no bot AI yet (they stand, can be shot, and respawn).*
+- Offline hitscan damage to dummies: local shots hook `ExecuteShotRaycast` (`0xD45240`), ray-test other-team hero
+  capsules and subtract from shield/armour/health (`[DUMMY_HIT]` log). Dummies respawn 3 s after death.
+- Local death/respawn: health 0 starts a 2 s timer, then the hero respawns at the map spawn point; F9 hurts by 50
+  (Shift+F9 kills) for testing. *Compile-checked only, not tested in game yet.*
 
 ## Not working yet
 
@@ -66,5 +70,5 @@ anything to do with anti-cheat. No game files are in this repository.
   spawn rooms they hit the walls, so where this happens is not known yet.
 - Zarya's Graviton Surge sticks but shows no vortex.
 - Torbjorn's turret cannot be upgraded with the hammer.
-- Enemy dummies have no AI and no offline damage path yet (their health can be changed only by future combat code).
+- Enemy dummies have no AI yet (static targets; offline hitscan damage and respawn exist).
 - No game modes, no other players or bots; LAN play is a later goal.

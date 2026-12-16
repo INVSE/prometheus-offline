@@ -32,6 +32,9 @@ public:
 		int movement_attach = 0;
 		int petbackref_attach = 0;
 		int team = -1;
+		bool set_position = false;
+		Vector4 spawn_position{};
+		Vector4 spawn_rotation{ 0, 0, 0, 1 };
 		bool set_health = false;
 		bool set_2f_movable = false;
 		bool set_localent = false;

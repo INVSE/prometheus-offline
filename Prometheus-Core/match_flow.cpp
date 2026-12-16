@@ -7,6 +7,8 @@
 #include <imgui.h>
 #include <cstdlib>
 #include <format>
+#include <atomic>
+#include <string>
 
 namespace match_flow {
 	static constexpr int WORLD_STATE_RUNNING = 8;
@@ -19,7 +21,7 @@ namespace match_flow {
 	static bool s_started = false;
 	static bool s_doors_checked = false;
 	static bool s_scoreboard_held = false;
-	static bool s_restart_pending = false;
+	static std::atomic<bool> s_restart_pending{ false };
 	static int s_kills[2]{};
 	static int s_deaths[2]{};
 	static double s_started_at = 0;
@@ -44,9 +46,11 @@ namespace match_flow {
 
 	static void reset_state() {
 		s_phase = Phase::Idle;
+		s_world_running = false;
+		s_map = 0;
 		s_started = false;
 		s_doors_checked = false;
-		s_restart_pending = false;
+		s_restart_pending.store(false);
 		s_kills[0] = s_kills[1] = s_deaths[0] = s_deaths[1] = 0;
 		s_started_at = s_live_at = 0;
 		s_hero_seen_at = -1;
@@ -71,11 +75,11 @@ namespace match_flow {
 		auto c10 = model->getById<Component_10_FilterBits>(0x10);
 		if (!c10)
 			return -1;
-		uint64_t bits = c10->filter_bits & 0x3C0000ULL;
+		uint64_t bits = c10->pre_filter_bits & 0x3C0000ULL;
 		for (int i = 0; i < 4; i++)
 			if (bits == (0x40000ULL << i))
 				return i;
-		bits = c10->pre_filter_bits & 0x3C0000ULL;
+		bits = c10->filter_bits & 0x3C0000ULL;
 		for (int i = 0; i < 4; i++)
 			if (bits == (0x40000ULL << i))
 				return i;
@@ -107,6 +111,20 @@ namespace match_flow {
 	}
 
 	void tick(Component_50_Input* input) {
+		if (s_restart_pending.exchange(false)) {
+			auto ea = GameEntityAdmin();
+			auto world = ea ? get_system27_WorldEngineSystem(ea) : nullptr;
+			auto ctrl = ea ? ea->getLocalEnt() : nullptr;
+			auto info = ctrl ? ctrl->getById<Component_3F_PlayerInfo>(0x3F) : nullptr;
+			__int64 hero = info && info->selected_heroid ? info->selected_heroid : quick_play::selected_hero();
+			__int64 map = world && world->wanted_map_id ? world->wanted_map_id : quick_play::selected_map();
+			if (hero)
+				quick_play::select_hero(hero);
+			reset_state();
+			if (hero && map && ea && ea->getLocalEnt())
+				quick_play::switch_map(map);
+			return;
+		}
 		if (input) {
 			char* buttons = input->tick10 ? input->stru1.tick0 : input->stru1.tick1;
 			s_scoreboard_held = buttons && buttons[LOGICAL_BUTTON_SCOREBOARD] != 0;
@@ -143,7 +161,7 @@ namespace match_flow {
 				s_hero_seen_at = -1;
 			}
 		}
-		if (s_started && !s_doors_checked && now - s_started_at >= 1.0) {
+		if (!s_doors_checked && s_hero_seen_at >= 0 && now - s_hero_seen_at >= 1.5) {
 			int n = open_spawn_doors();
 			if (n)
 				LOG_CORE(Warn, "[MATCH] fallback removed {} spawn doors\n", n);
@@ -169,26 +187,10 @@ namespace match_flow {
 	}
 
 	void request_restart() {
-		s_restart_pending = true;
+		s_restart_pending.store(true);
 	}
 
 	void draw() {
-		if (s_restart_pending) {
-			s_restart_pending = false;
-			auto ea = GameEntityAdmin();
-			auto world = ea ? get_system27_WorldEngineSystem(ea) : nullptr;
-			auto ctrl = ea ? ea->getLocalEnt() : nullptr;
-			auto info = ctrl ? ctrl->getById<Component_3F_PlayerInfo>(0x3F) : nullptr;
-			__int64 hero = info && info->selected_heroid ? info->selected_heroid : quick_play::selected_hero();
-			__int64 map = world && world->wanted_map_id ? world->wanted_map_id : quick_play::selected_map();
-			if (hero)
-				quick_play::select_hero(hero);
-			reset_state();
-			s_map = 0;
-			if (map && ea && ea->getLocalEnt())
-				quick_play::switch_map(map);
-			return;
-		}
 		if (s_phase == Phase::Ended && ImGui::IsKeyPressed(ImGuiKey_F8, false))
 			request_restart();
 		if (s_scoreboard_held && (s_phase == Phase::Live || s_phase == Phase::Ended)) {

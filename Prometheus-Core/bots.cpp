@@ -9,6 +9,7 @@
 #include "MovementState.h"
 #include "Logs/Logs.h"
 #include "match_flow.h"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -245,7 +246,7 @@ namespace bots {
 			}
 			if (dead && !bot.respawn_at)
 				bot.respawn_at = now + RESPAWN_DELAY_SECS;
-			if (!dead && s_move_enabled && model && local_model && dt > 0.f) {
+			if (!dead && s_move_enabled && match_flow::is_live() && model && local_model && dt > 0.f) {
 				Vector4 bot_pos = bot.position;
 				if (auto c15 = model->getById<Component_15_STUCharacterMoverComponent>(0x15)) {
 					auto& ap = c15->movement_state_2.absolute_position;
@@ -321,6 +322,10 @@ namespace bots {
 						GameEntityAdmin()->delEnt(old_controller);
 				bot.controller = bot.model = bot.controller_global = bot.model_global = 0;
 				bot.respawn_at = 0;
+				bot.position = bot.spawn_position;
+				bot.rotation = bot.spawn_rotation;
+				bot.flip_at = 0;
+				bot.last_pose = 0;
 				if (!spawn_at(bot))
 					bot.respawn_at = now + RESPAWN_DELAY_SECS;
 			}

@@ -513,3 +513,9 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   not verified; if not, the trace separates transform/visibility-flag issues from a missing model or unimplemented
   rise state in script `0x636`. Note `STUStatescriptActionCreateEntity` is only emulated for script `0x622`; other
   scripts log "CreateEntity not emulated for this script".
+- Experimental server-node options (compile-checked only): `PROMETHEUS_CREATE_ENTITY_SCRIPTS` (hex list or `all`)
+  adds scripts to the `ActionCreateEntity` emulation whitelist; `PROMETHEUS_FORWARD_GAME_MESSAGES=1` emulates
+  `STUStatescriptActionSendGameMessage` (`8B6A3312`) for non-local target entities by evaluating `m_gameMessage`
+  and the target field among `m_targetEntity`/`m_target`/`m_entity` (names from OWLib's known hash list) and
+  delivering the message to that entity's scripts. The client only delivers this message to the local player's own
+  scripts, which is a likely reason Torbjorn's turret never sees the hammer/upgrade messages. Not tested in game.

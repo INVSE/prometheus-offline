@@ -48,6 +48,10 @@ anything to do with anti-cheat. No game files are in this repository.
   `PROMETHEUS_LANDING_AUTO=1` also places removed scripted projectiles again and delivers their entry messages.
 - Created-entity trace: `PROMETHEUS_TRACE_CREATED=1` logs each entity created by the server-node emulation with its
   final position/rotation/scale, rendering flags and component list (`[CREATE]` lines).
+- Server-node experiments: `PROMETHEUS_CREATE_ENTITY_SCRIPTS=<hex>,<hex>` (or `all`) extends the
+  `ActionCreateEntity` emulation beyond Mei's pillar script (`0xC9`, `0x1C7`, `0x5AD` are known uses);
+  `PROMETHEUS_FORWARD_GAME_MESSAGES=1` forwards `ActionSendGameMessage` to its non-local target entity's scripts
+  (e.g. gameplay scripts talking to a created deployable). Both are off by default and compile-checked only.
 
 ## Not working yet
 

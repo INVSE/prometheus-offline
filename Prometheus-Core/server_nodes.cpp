@@ -974,14 +974,95 @@ namespace server_nodes {
 		0x580000000000622, //Mei's Ice Wall pillars
 	};
 
+	//Debug: PROMETHEUS_CREATE_ENTITY_SCRIPTS=<hex>,<hex>,... (or "all") also emulates CreateEntity for those scripts
+	//(0xC9 Torbjorn's turret, 0x1C7/0x5AD every hero, 0x636 Mei pillars' script, 0x65E Blizzard drone are known uses).
+	static bool action_create_script_allowed(__int64 script) {
+		if (std::find(std::begin(ACTION_CREATE_SCRIPTS), std::end(ACTION_CREATE_SCRIPTS), script) != std::end(ACTION_CREATE_SCRIPTS))
+			return true;
+		static bool s_parsed = false;
+		static bool s_all = false;
+		static std::set<__int64> s_extra{};
+		if (!s_parsed) {
+			s_parsed = true;
+			auto env = getenv("PROMETHEUS_CREATE_ENTITY_SCRIPTS");
+			std::string list = env ? env : "";
+			if (list == "all")
+				s_all = true;
+			else {
+				std::string item;
+				for (size_t start = 0; start <= list.size();) {
+					auto end = list.find(',', start);
+					if (end == std::string::npos)
+						end = list.size();
+					item = list.substr(start, end - start);
+					if (!item.empty())
+						try {
+							s_extra.insert(std::stoll(item, nullptr, 16));
+						} catch (...) {
+						}
+					start = end + 1;
+				}
+			}
+		}
+		return s_all || s_extra.contains(script);
+	}
+
 	static void action_create_entity(StatescriptInstance* inst, STUStatescriptBase* node) {
 		static std::set<std::pair<__int64, int>> s_logged{};
-		if (std::find(std::begin(ACTION_CREATE_SCRIPTS), std::end(ACTION_CREATE_SCRIPTS), inst->script_id) == std::end(ACTION_CREATE_SCRIPTS)) {
+		if (!action_create_script_allowed(inst->script_id)) {
 			if (s_logged.insert({ inst->script_id, node->idx_in_nodes }).second)
 				LOG_CORE(Info, "[NODES] script {:X} node {}: CreateEntity not emulated for this script\n", inst->script_id, node->idx_in_nodes);
 			return;
 		}
 		create_entity(inst, node);
+	}
+
+	//STUStatescriptActionSendGameMessage (type hash CRC32 of its lowercase name; implementation 0xD794F0): the client
+	//delivers only to the local player's own scripts and drops other targets. With PROMETHEUS_FORWARD_GAME_MESSAGES
+	//set, evaluate m_gameMessage and the target entity field (m_targetEntity/m_target/m_entity) and deliver to the
+	//target's scripts too. Experimental: the field names are from OWLib's hash list, not verified in a client run.
+	static constexpr unsigned NODE_SEND_GAME_MESSAGE = 0x8B6A3312;
+	static constexpr const char* SEND_MESSAGE_TARGET_FIELDS[] = { "m_targetEntity", "m_target", "m_entity" };
+
+	static bool forward_game_messages() {
+		static bool s_on = getenv("PROMETHEUS_FORWARD_GAME_MESSAGES") != nullptr;
+		return s_on;
+	}
+
+	static int deliver_game_message_entity(uint32_t id, __int64 message) {
+		auto ent = GameEntityAdmin()->getEntById(id);
+		auto ss = ent ? ent->getById<Component_23_Statescript>(0x23) : nullptr;
+		if (!ss)
+			return 0;
+		int delivered = 0;
+		for (auto inst : ss->ss_inner)
+			if (inst && inst->graph)
+				delivered += deliver_game_message(inst, message);
+		return delivered;
+	}
+
+	static void forward_send_game_message(StatescriptInstance* inst, STUStatescriptBase* node) {
+		auto editable = node->graph_node.base.to_editable();
+		StatescriptPrimitive message{};
+		if (!eval(inst, editable, "m_gameMessage", message) || message.type == 0)
+			return;
+		uint32_t local_hero = 0, local_controller = 0;
+		if (auto controller = GameEntityAdmin()->getLocalEnt()) {
+			local_controller = controller->entity_id;
+			if (auto hero = hero_of(controller))
+				local_hero = hero->entity_id;
+		}
+		for (auto field : SEND_MESSAGE_TARGET_FIELDS) {
+			StatescriptPrimitive target{};
+			if (!eval(inst, editable, field, target) || target.type != StatescriptPrimitive_ENTITY || !target.value)
+				continue;
+			auto id = (uint32_t)target.value;
+			if (id == local_hero || id == local_controller)
+				continue; //The client's own implementation already delivers these
+			int delivered = deliver_game_message_entity(id, message.value);
+			if (delivered)
+				LOG_CORE(Info, "[NODES] SendGameMessage {:X} from script {:X} -> {} via {} ({} entries)\n", message.value, inst->script_id, id, field, delivered);
+		}
 	}
 
 	static void destroy_entity(StatescriptInstance* inst, STUStatescriptBase* node) {
@@ -1175,6 +1256,8 @@ namespace server_nodes {
 				destroy_entity(inst, node);
 			if (!node->m_isState && node_type(node) == NODE_PLAY_SCRIPT && runs_node(inst, node))
 				play_script(inst, node);
+			if (!node->m_isState && node_type(node) == NODE_SEND_GAME_MESSAGE && runs_node(inst, node) && forward_game_messages())
+				forward_send_game_message(inst, node);
 			if (node->m_isState && runs_node(inst, node))
 				if (auto rule = place_rule(node_type(node)); rule && place(inst, node, from, plug, *rule))
 					return 1;

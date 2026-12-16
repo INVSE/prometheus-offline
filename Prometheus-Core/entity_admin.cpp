@@ -1356,12 +1356,18 @@ static bool eject_dva_pilot() {
 	player_spawner spawner(hero_spawn_entity(HERO_DVA, pilot_def, true));
 	spawner.controller_info.heroid = HERO_DVA;
 	spawner.model_info.heroid = HERO_DVA;
+	spawner.model_info.set_position = true;
+	spawner.model_info.spawn_position = s_last_dva_position;
+	spawner.model_info.spawn_rotation = s_last_dva_rotation;
 	auto spawned = spawner.spawn();
 	if (!spawned.first || !spawned.second) {
 		LOG_CORE(Error, "D.Va: pilot spawn failed (controller {:#x}, model {:#x})\n", (uintptr_t)spawned.first, (uintptr_t)spawned.second);
 		s_keep_place = false;
 		return false;
 	}
+	if (spawned.first)
+		if (auto lp = spawned.first->getById<Component_2F_LocalPlayer>(0x2F))
+			lp->SetRotation(s_last_dva_rotation);
 	LOG_CORE(Info, "D.Va: pilot entity {:X} spawned (controller {}, model {})\n", pilot_def, spawned.first->entity_id, spawned.second->entity_id);
 	return true;
 }
@@ -1393,7 +1399,8 @@ static bool respawn_local_hero(__int64 hero_id) {
 	if (!try_load_resource(model_def))
 		return false;
 	Vector4 spawn_pos{}, spawn_rot{};
-	if (find_spawn_point(spawn_pos, spawn_rot)) {
+	bool have_spawn = find_spawn_point(spawn_pos, spawn_rot);
+	if (have_spawn) {
 		s_keep_place = true;
 		s_kept_position = spawn_pos;
 		s_kept_rotation = spawn_rot;
@@ -1402,12 +1409,20 @@ static bool respawn_local_hero(__int64 hero_id) {
 	player_spawner spawner(model_def);
 	spawner.controller_info.heroid = hero_id;
 	spawner.model_info.heroid = hero_id;
+	if (have_spawn) {
+		spawner.model_info.set_position = true;
+		spawner.model_info.spawn_position = spawn_pos;
+		spawner.model_info.spawn_rotation = spawn_rot;
+	}
 	auto spawned = spawner.spawn();
 	if (!spawned.first || !spawned.second) {
 		LOG_CORE(Error, "Respawn: hero {:X} spawn failed (controller {:#x}, model {:#x})\n", hero_id, (uintptr_t)spawned.first, (uintptr_t)spawned.second);
 		s_keep_place = false;
 		return false;
 	}
+	if (have_spawn && spawned.first)
+		if (auto lp = spawned.first->getById<Component_2F_LocalPlayer>(0x2F))
+			lp->SetRotation(spawn_rot);
 	LOG_CORE(Info, "Respawn: hero {:X} spawned (controller {}, model {})\n", hero_id, spawned.first->entity_id, spawned.second->entity_id);
 	return true;
 }

@@ -556,8 +556,9 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   checkbox updated. `server_nodes::spawn()` now calls `SetVisible` explicitly (removes the invisible flags).
 - Offline hitscan damage: hook at `0xD45240` (`ExecuteShotRaycast`, flag 1 local fire) runs a capsule raycast per
   pellet against other-team models with components `0x15`/`0x28`, applies shield->armour->health damage (OW1 armour
-  mitigation) and logs `[DUMMY_HIT]`. Base damage is currently 6 per pellet (Tracer) for testing; per-hero table is
-  a later step. Bots read `CalcTotalCurrentHealth` and sync health/alive vars to their statescript.
+  mitigation) and logs `[DUMMY_HIT]`. Base damage uses a per-hero table from Heracles (Tracer 6/pellet, McCree 70,
+  Pharah 120, etc.); D.Va always uses the mech value for now. Bots read `CalcTotalCurrentHealth` and sync
+  health/alive vars to their statescript.
 - Local death/respawn: a dead local model (health <= 0, excluding D.Va's mech when the pilot loads) starts a 2 s
   timer; `respawn_local_hero` removes the controller/model and spawns the saved hero at the map spawn point via
   `find_spawn_point`. F9 damages the local model by 50, Shift+F9 kills it. `_newly_added_entities` is purged in

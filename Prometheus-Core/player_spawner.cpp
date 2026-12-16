@@ -102,11 +102,11 @@ void player_spawner::modify_ent(spawn_info info, Entity* ent) {
 
 	Component_3F_PlayerInfo* player_info = ent->getById<Component_3F_PlayerInfo>(0x3F);
 	if (player_info) {
-		player_info->hero_select_enabled = true;
-		player_info->hero_was_selected = true;
+		player_info->hero_select_enabled = info.set_localent;
+		player_info->hero_was_selected = info.set_localent;
 		player_info->m_slot = 3;
 		player_info->selected_heroid = info.heroid;
-		player_info->localplayer_heroselected = true;
+		player_info->localplayer_heroselected = info.set_localent;
 		//player_info->selected_heroid_2 = info.heroid;
 		//player_info->unk_1 = 1;
 	}

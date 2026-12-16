@@ -898,6 +898,38 @@ static float ApplyDamageToHealthComponent(Component_28_STUHealthComponent* c28, 
 	return c28->CalcTotalCurrentHealth();
 }
 
+//Per-pellet/per-shot base damage for the beta's 21 heroes (from the public Heracles 0.8 table); used by the
+//emulated hitscan path, which has shot_ctx but no projectile entity for hitscan weapons.
+static float resolve_shot_damage(Entity* shooter) {
+	uint64_t heroid = 0;
+	if (auto local = GameEntityAdmin()->getLocalEnt())
+		if (auto info = local->getById<Component_3F_PlayerInfo>(0x3F))
+			heroid = (uint64_t)info->selected_heroid;
+	switch (heroid) {
+	case 0x02E0000000000002ULL: return 7.0f;   // Reaper
+	case 0x02E0000000000003ULL: return 6.0f;   // Tracer
+	case 0x02E0000000000004ULL: return 20.0f;  // Mercy
+	case 0x02E0000000000005ULL: return 125.0f; // Hanzo
+	case 0x02E0000000000006ULL: return 70.0f;  // Torbjorn
+	case 0x02E0000000000008ULL: return 120.0f; // Pharah
+	case 0x02E0000000000009ULL: return 3.0f;   // Winston
+	case 0x02E000000000000AULL: return 13.0f;  // Widowmaker
+	case 0x02E0000000000015ULL: return 20.0f;  // Bastion
+	case 0x02E0000000000016ULL: return 25.0f;  // Symmetra
+	case 0x02E0000000000020ULL: return 45.0f;  // Zenyatta
+	case 0x02E0000000000029ULL: return 28.0f;  // Genji
+	case 0x02E0000000000040ULL: return 9.0f;   // Roadhog
+	case 0x02E0000000000042ULL: return 70.0f;  // McCree
+	case 0x02E0000000000065ULL: return 120.0f; // Junkrat
+	case 0x02E0000000000068ULL: return 45.0f;  // Zarya
+	case 0x02E000000000006EULL: return 17.0f;  // Soldier: 76
+	case 0x02E0000000000079ULL: return 16.0f;  // Lucio
+	case 0x02E000000000007AULL: return 3.0f;   // D.Va mech fusion cannons (pilot uses 14 but same hero id)
+	case 0x02E00000000000DDULL: return 75.0f;  // Mei
+	default: return 6.0f;
+	}
+}
+
 static void emulate_dummy_hitscan_damage(uintptr_t shot_ctx) {
 	static bool s_enabled = [] {
 		auto env = getenv("PROMETHEUS_DUMMY_DAMAGE");
@@ -963,7 +995,7 @@ static void emulate_dummy_hitscan_damage(uintptr_t shot_ctx) {
 			continue;
 		auto* c28 = best->getById<Component_28_STUHealthComponent>(0x28);
 		bool crit = (best_hit_y - best_base_y) >= kCritY;
-		float dmg = 6.0f * (crit ? 2.f : 1.f);
+		float dmg = resolve_shot_damage(shooter) * (crit ? 2.f : 1.f);
 		*(int32_t*)((char*)c28 + 0x14) = 1;
 		float hp = ApplyDamageToHealthComponent(c28, dmg);
 		if (hp <= 0.f) {

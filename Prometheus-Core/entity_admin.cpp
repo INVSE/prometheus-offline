@@ -202,6 +202,7 @@ char SendHeroSelection(StatescriptAction_vt** impl, StatescriptState* state, Sta
 
 		player_spawner spawner(model_entid);
 		spawner.controller_info.heroid = hero_value.value;
+		spawner.model_info.heroid = hero_value.value;
 		auto local_ents = spawner.spawn();
 		quick_play::select_hero(hero_value.value); //Play spawns it next time
 
@@ -661,7 +662,8 @@ void PrometheusSystem::state_replicator_do() {
 				owassert(hero);
 				auto model_entid = hero_spawn_entity(msg->heroid, hero->to_editable().get_argument_resource("m_gameplayEntity")->resource_id);
 				player_spawner spawn(model_entid);
-				spawn.controller_info.heroid = model_entid;
+				spawn.controller_info.heroid = msg->heroid;
+				spawn.model_info.heroid = msg->heroid;
 				spawn.controller_info.load_2f_33 = false;
 				spawn.controller_info.set_localent = false;
 				spawn.model_info.skin_theme_id = msg->skinid;

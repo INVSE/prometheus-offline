@@ -136,6 +136,7 @@ namespace quick_play {
 		PrometheusSystem::instance()->DeleteLocalEnt();
 		player_spawner spawner(hero_spawn_entity(hero_id, entity->resource_id));
 		spawner.controller_info.heroid = hero_id;
+		spawner.model_info.heroid = hero_id;
 		spawner.spawn();
 		LOG_CORE(Info, "Quick Play: spawned hero {:X} (attempt {})\n", hero_id, s_spawn_attempts);
 		return true;

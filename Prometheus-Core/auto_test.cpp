@@ -288,6 +288,7 @@ namespace auto_test {
 		}
 		player_spawner spawner(hero_spawn_entity(hero.id, entity->resource_id));
 		spawner.controller_info.heroid = hero.id;
+		spawner.model_info.heroid = hero.id;
 		auto [controller, model] = spawner.spawn();
 		LOG_CORE(Info, "[AUTOTEST] {}: spawn attempt {} {}\n", hero.name, s_spawn_attempts, controller ? "ok" : "failed");
 		s_running.clear();

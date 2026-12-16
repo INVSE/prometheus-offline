@@ -478,3 +478,16 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   time, var `0x1894` in the pillar script `0x636`) read them, so they read 0. The place emulation now writes the
   outputs (state `+0xa8`.., config vars at node `+0x140` / `+0x148`) into the vars: all 5 pillars are created and
   played. They are still not visible (open).
+
+## Hero health at spawn (2026-12-16)
+
+- The hero's health is `Component_28_STUHealthComponent` on the model entity: three `HealthPart` arrays at `+0x10`
+  (normal), `+0x1D8` (armour) and `+0x318` (shield). `player_spawner::modify_ent` used to write a placeholder
+  (169 current / 200 max); the client's real numbers come from CDN hero stats, which are absent offline.
+- `player_spawner.cpp` now has a `lookup_hero_hp` table (from Sidiusz's PR saturn-xvi/prometheus#39) and seeds
+  health, armour and shield from the hero id (`spawn_info::heroid`). D.Va's id (`0x7A`) maps to her mech
+  (`0x407`, 100 health + 400 armour); the pilot entity is not used there. Because the model entity is the one with
+  component 0x28, every spawner setup now sets `model_info.heroid` too (quick play, auto test, hero select, the
+  demo state replicator). The spawner logs `Spawner: hero <id> health <h>/<a>/<s>`.
+- Not tested in game yet. Check: spawn a few heroes and compare the HUD health with the table; D.Va's mech should
+  show 500 (100 + 400 armour). Values are the launch-era beta stats and may need corrections.

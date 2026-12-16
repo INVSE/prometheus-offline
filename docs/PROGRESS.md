@@ -18,6 +18,8 @@ anything to do with anti-cheat. No game files are in this repository.
 - Borderless window instead of exclusive fullscreen.
 - Changing hero anywhere (Play menu > "Change hero anywhere", on by default); the new hero takes the old one's place.
   *New, not tested in game yet.*
+- Per-hero health at spawn: the real health/armour/shield values (component 0x28) instead of the 169 placeholder,
+  including D.Va's mech (100 health + 400 armour). *Compile-checked only, not tested in game yet.*
 
 **Weapons and abilities**
 - Projectiles (rockets, grenades, Fire Strike, Concussive Blast, Symmetra's orb) are created and explode.

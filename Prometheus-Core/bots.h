@@ -8,4 +8,6 @@ namespace bots {
 	void clear();
 	int count();
 	void tick();
+	void set_attack_enabled(bool enabled);
+	bool attack_enabled();
 }

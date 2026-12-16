@@ -873,7 +873,7 @@ static float ClosestSegSegv(const Vector4& p1, const Vector4& q1, const Vector4&
 	return Dot3v(diff, diff);
 }
 
-static float ApplyDamageToHealthComponent(Component_28_STUHealthComponent* c28, float dmg) {
+float apply_damage_to_health(Component_28_STUHealthComponent* c28, float dmg) {
 	HealthPart* pools[3] = { c28->shield_health, c28->armour_health, c28->normal_health };
 	for (int p_idx = 0; p_idx < 3; p_idx++) {
 		HealthPart* pool = pools[p_idx];
@@ -997,7 +997,7 @@ static void emulate_dummy_hitscan_damage(uintptr_t shot_ctx) {
 		bool crit = (best_hit_y - best_base_y) >= kCritY;
 		float dmg = resolve_shot_damage(shooter) * (crit ? 2.f : 1.f);
 		*(int32_t*)((char*)c28 + 0x14) = 1;
-		float hp = ApplyDamageToHealthComponent(c28, dmg);
+		float hp = apply_damage_to_health(c28, dmg);
 		if (hp <= 0.f) {
 			if (auto* c1 = best->getById<Component_1_SceneRendering>(1))
 				*(uint32_t*)((char*)c1 + 0x1B8) &= ~0x10000u;

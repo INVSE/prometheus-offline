@@ -206,6 +206,9 @@ void management_window::render() {
 					if (ImGui::MenuItem("Clear dummies", nullptr, false, bots::count() > 0)) {
 						bots::clear();
 					}
+					if (ImGui::MenuItem("Dummies shoot back", nullptr, bots::attack_enabled())) {
+						bots::set_attack_enabled(!bots::attack_enabled());
+					}
 					if (ImGui::MenuItem("Broadcast match start message (0x71)")) {
 						server_nodes::broadcast_game_message(0x240000000000071);
 					}

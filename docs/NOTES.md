@@ -570,3 +570,5 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   `ApplyAnim (0x10A4F20)` explicitly (from Heracles). This is the animation part that actually raises the pillar.
 - Added `server_nodes::broadcast_game_message(message)` (deliver to every statescript instance of every loaded
   entity), not wired to a match flow yet.
+- Dummies return fire: `bots::tick` damages the local hero by 6 every 1.5 s when a live dummy is within 25 m;
+  Play menu > "Dummies shoot back" toggles it. Combined with F9/death timer this gives a testable fight loop.

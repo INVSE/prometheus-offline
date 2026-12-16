@@ -249,6 +249,9 @@ struct Component_28_STUHealthComponent {
     }
 };
 
+//Subtracts damage from shield -> armour -> normal health pools (OW1 armour mitigation); returns current total health.
+float apply_damage_to_health(Component_28_STUHealthComponent* c28, float dmg);
+
 enum class WalkDirectionLR : unsigned char {
     NONE = 0,
     MOVE_RIGHT = 0x7F,

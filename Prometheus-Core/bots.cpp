@@ -26,8 +26,13 @@ namespace bots {
 		Vector4 position{};
 		Vector4 rotation{ 0, 0, 0, 1 };
 		double respawn_at = 0;
+		double next_attack = 0;
 	};
 	static std::vector<Bot> s_bots{};
+	static bool s_attack_enabled = true;
+
+	void set_attack_enabled(bool enabled) { s_attack_enabled = enabled; }
+	bool attack_enabled() { return s_attack_enabled; }
 
 	//Quaternion (x, y, z, w) forward vector convention: Z forward, Y up (same as server_nodes::look_rotation).
 	static Vector3 quat_forward(const Vector4& q) {
@@ -68,6 +73,7 @@ namespace bots {
 		bot.controller_global = spawned.first->entity_global_id;
 		bot.model_global = spawned.second->entity_global_id;
 		bot.respawn_at = 0;
+		bot.next_attack = GetGameRuntimeSecs() + 1.0;
 		LOG_CORE(Info, "Bots: spawned hero {:X} team {} controller {} model {} at ({:.2f}, {:.2f}, {:.2f})\n", bot.hero, bot.team,
 			bot.controller, bot.model, bot.position.X, bot.position.Y, bot.position.Z);
 		return true;
@@ -156,6 +162,14 @@ namespace bots {
 			return;
 		}
 		double now = GetGameRuntimeSecs();
+		Entity* local_model = nullptr;
+		Component_28_STUHealthComponent* local_health = nullptr;
+		if (auto local_ctrl = GameEntityAdmin()->getLocalEnt()) {
+			if (auto ref = local_ctrl->getById<Component_20_ModelReference>(0x20))
+				local_model = GameEntityAdmin()->getEntById(ref->cam_attach_entid);
+			if (local_model)
+				local_health = local_model->getById<Component_28_STUHealthComponent>(0x28);
+		}
 		for (auto& bot : s_bots) {
 			auto model = GameEntityAdmin()->getEntById(bot.model);
 			auto controller = GameEntityAdmin()->getEntById(bot.controller);
@@ -182,6 +196,21 @@ namespace bots {
 			}
 			if (dead && !bot.respawn_at)
 				bot.respawn_at = now + RESPAWN_DELAY_SECS;
+			if (!dead && s_attack_enabled && local_model && local_health && local_health->CalcTotalCurrentHealth() > 0.f && now >= bot.next_attack) {
+				Vector4 bot_pos{};
+				if (auto c1 = model ? model->getById<Component_1_SceneRendering>(1) : nullptr)
+					bot_pos = c1->position;
+				Vector4 hero_pos{};
+				if (auto c1 = local_model->getById<Component_1_SceneRendering>(1))
+					hero_pos = c1->position;
+				float dx = hero_pos.X - bot_pos.X, dy = hero_pos.Y - bot_pos.Y, dz = hero_pos.Z - bot_pos.Z;
+				float dist2 = dx * dx + dy * dy + dz * dz;
+				if (dist2 <= 25.f * 25.f) {
+					float hp_now = apply_damage_to_health(local_health, 6.f);
+					bot.next_attack = now + 1.5;
+					LOG_CORE(Info, "[BOT_HIT] bot {} hit local hero for 6 -> HP {:.0f} (dist {:.1f}m)\n", bot.model, hp_now, std::sqrt(dist2));
+				}
+			}
 			if (bot.respawn_at && now >= bot.respawn_at) {
 				if (auto old_model = GameEntityAdmin()->getEntById(bot.model))
 					if (old_model->entity_global_id == bot.model_global)

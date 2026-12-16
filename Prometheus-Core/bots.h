@@ -10,4 +10,6 @@ namespace bots {
 	void tick();
 	void set_attack_enabled(bool enabled);
 	bool attack_enabled();
+	void set_move_enabled(bool enabled);
+	bool move_enabled();
 }

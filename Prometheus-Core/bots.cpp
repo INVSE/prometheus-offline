@@ -25,14 +25,22 @@ namespace bots {
 		int team = 1;
 		Vector4 position{};
 		Vector4 rotation{ 0, 0, 0, 1 };
+		Vector4 spawn_position{};
+		Vector4 spawn_rotation{ 0, 0, 0, 1 };
 		double respawn_at = 0;
 		double next_attack = 0;
+		float strafe_dir = 1.f;
+		double flip_at = 0;
+		double last_pose = 0;
 	};
 	static std::vector<Bot> s_bots{};
 	static bool s_attack_enabled = true;
+	static bool s_move_enabled = false;
 
 	void set_attack_enabled(bool enabled) { s_attack_enabled = enabled; }
 	bool attack_enabled() { return s_attack_enabled; }
+	void set_move_enabled(bool enabled) { s_move_enabled = enabled; }
+	bool move_enabled() { return s_move_enabled; }
 
 	//Quaternion (x, y, z, w) forward vector convention: Z forward, Y up (same as server_nodes::look_rotation).
 	static Vector3 quat_forward(const Vector4& q) {
@@ -79,6 +87,39 @@ namespace bots {
 		return true;
 	}
 
+	static void apply_bot_pose(Bot& bot, Entity* model, const Vector4& pos, const Vector4& rot, int walk_lr, int walk_fb, double now) {
+		if (!model)
+			return;
+		if (auto c1 = model->getById<Component_1_SceneRendering>(1)) {
+			c1->SetScale(Vector4(1, 1, 1, 1));
+			c1->SetPosRotation(pos, rot);
+			c1->SetVisible();
+		}
+		if (auto c15 = model->getById<Component_15_STUCharacterMoverComponent>(0x15)) {
+			for (MovementState* st : { &c15->movement_state_1, &c15->movement_state_2 }) {
+				st->absolute_position = pos;
+				st->rotation_quaternion = rot;
+				st->position_delta = Vector4(0, 0, 0, 0);
+				st->gravity_delta = Vector4(0, 0, 0, 0);
+				st->walk_direction = WalkDirection{ (WalkDirectionLR)walk_lr, (WalkDirectionFB)walk_fb };
+				st->last_walk_direction = st->walk_direction;
+			}
+		}
+		if (now - bot.last_pose < 0.05)
+			return;
+		bot.last_pose = now;
+		if (auto c12 = model->getById<Component_12_STUMovementStateComponent>(0x12)) {
+			c12->mov_state.absolute_position = pos;
+			c12->mov_state.rotation_quaternion = rot;
+			c12->mov_state.walk_direction = WalkDirection{ (WalkDirectionLR)walk_lr, (WalkDirectionFB)walk_fb };
+			auto timing = GameEntityAdmin() ? GameEntityAdmin()->GameEA_timing : nullptr;
+			c12->mov_state.command_frame = timing ? timing->tick_count : 1;
+			auto create_rot_matrix = (void(__fastcall*)(MovementState*, Matrix4x4*))(globals::gameBase + 0x102a610);
+			create_rot_matrix(&c12->mov_state, &c12->mov_state.rotation_matrix);
+			c12->PasteMovementState(&c12->mov_state);
+		}
+	}
+
 	bool spawn_dummy(__int64 hero_id, int team, float distance) {
 		if (team < 0 || team > 3)
 			return false;
@@ -122,6 +163,8 @@ namespace bots {
 		//Face the player
 		Vector3 to_player(hero_pos.X - bot.position.X, 0, hero_pos.Z - bot.position.Z);
 		bot.rotation = yaw_rotation(std::atan2(to_player.X, to_player.Z));
+		bot.spawn_position = bot.position;
+		bot.spawn_rotation = bot.rotation;
 		if (!spawn_at(bot))
 			return false;
 		s_bots.push_back(bot);
@@ -164,6 +207,9 @@ namespace bots {
 			return;
 		}
 		double now = GetGameRuntimeSecs();
+		static double s_last_tick = 0;
+		float dt = s_last_tick ? (float)std::min(now - s_last_tick, 0.1) : 0.f;
+		s_last_tick = now;
 		Entity* local_model = nullptr;
 		Component_28_STUHealthComponent* local_health = nullptr;
 		if (auto local_ctrl = GameEntityAdmin()->getLocalEnt()) {
@@ -198,6 +244,55 @@ namespace bots {
 			}
 			if (dead && !bot.respawn_at)
 				bot.respawn_at = now + RESPAWN_DELAY_SECS;
+			if (!dead && s_move_enabled && model && local_model && dt > 0.f) {
+				Vector4 bot_pos = bot.position;
+				if (auto c15 = model->getById<Component_15_STUCharacterMoverComponent>(0x15)) {
+					auto& ap = c15->movement_state_2.absolute_position;
+					if (std::fabs(ap.X) + std::fabs(ap.Y) + std::fabs(ap.Z) > 0.01f)
+						bot_pos = ap;
+				}
+				Vector4 hero_pos{};
+				if (auto c1 = local_model->getById<Component_1_SceneRendering>(1))
+					hero_pos = c1->position;
+				float dx = hero_pos.X - bot_pos.X, dz = hero_pos.Z - bot_pos.Z;
+				float dist = std::sqrt(dx * dx + dz * dz);
+				float nx = dist > 1e-4f ? dx / dist : 0.f, nz = dist > 1e-4f ? dz / dist : 1.f;
+				float speed = 3.0f, mx = 0.f, mz = 0.f;
+				int walk_lr = 0, walk_fb = 0;
+				if (dist > 7.f) {
+					mx = nx * speed * dt;
+					mz = nz * speed * dt;
+					walk_fb = 0x7F;
+				}
+				else if (dist > 3.f) {
+					if (now >= bot.flip_at) {
+						bot.strafe_dir = -bot.strafe_dir;
+						bot.flip_at = now + 1.8 + (rand() % 100) / 100.f;
+					}
+					mx = nz * bot.strafe_dir * speed * 0.6f * dt;
+					mz = -nx * bot.strafe_dir * speed * 0.6f * dt;
+					walk_lr = bot.strafe_dir > 0 ? 0x7F : 0x81;
+				}
+				else {
+					mx = -nx * speed * 0.7f * dt;
+					mz = -nz * speed * 0.7f * dt;
+					walk_fb = 0x81;
+				}
+				Vector4 next = bot_pos;
+				next.X += mx;
+				next.Z += mz;
+				float sx = next.X - bot.spawn_position.X, sz = next.Z - bot.spawn_position.Z;
+				float sdist = std::sqrt(sx * sx + sz * sz);
+				if (sdist > 18.f) {
+					next.X = bot.spawn_position.X + sx / sdist * 18.f;
+					next.Z = bot.spawn_position.Z + sz / sdist * 18.f;
+				}
+				next.Y = bot.spawn_position.Y;
+				bot.position = next;
+				float face = std::atan2(hero_pos.X - next.X, hero_pos.Z - next.Z);
+				bot.rotation = yaw_rotation(face);
+				apply_bot_pose(bot, model, bot.position, bot.rotation, walk_lr, walk_fb, now);
+			}
 			if (!dead && s_attack_enabled && bot.team != 0 && local_model && local_health && local_health->CalcTotalCurrentHealth() > 0.f && now >= bot.next_attack) {
 				Vector4 bot_pos{};
 				if (auto c1 = model ? model->getById<Component_1_SceneRendering>(1) : nullptr)

@@ -572,6 +572,10 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   entity), not wired to a match flow yet.
 - Dummies return fire: `bots::tick` damages the local hero by 6 every 1.5 s when a live dummy is within 25 m;
   Play menu > "Dummies shoot back" toggles it. Combined with F9/death timer this gives a testable fight loop.
+- Dummy movement (experimental, off by default; Play menu > "Dummies move"): each tick turns the dummy toward the
+  local hero and chases (>7 m), strafes (3-7 m) or backs off (<3 m) at 3 m/s, clamped to 18 m around its spawn
+  point; writes scene `SetPosRotation`, both `Component_15` mover states with walk direction, and paced (20 Hz)
+  `Component_12::PasteMovementState`. Spawn menu now has a submenu for every hero.
 - Combat review fixes: local `alive` var (`0x94C`) now follows health instead of always 1; D.Va eject failure is
   tracked and falls through to the normal respawn timer; the anim hook restores the old `word_F0` after start;
   hitscan damage is skipped for projectile shots (`shot_ctx + 0x28 != 0`); friendly dummies (team 0) do not shoot;

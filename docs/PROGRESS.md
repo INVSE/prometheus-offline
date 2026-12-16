@@ -59,6 +59,8 @@ anything to do with anti-cheat. No game files are in this repository.
   capsules and subtract from shield/armour/health (`[DUMMY_HIT]` log). Dummies respawn 3 s after death.
 - Dummies shoot back: alive dummies within 25 m hit the local hero for 6 every 1.5 s (`[BOT_HIT]`), so the
   death/respawn loop can be played. Play menu > "Dummies shoot back" toggles it.
+- Experimental dummy movement: Play menu > "Dummies move (experimental)" makes them face/chase/strafe around their
+  spawn point (3 m/s, up to 18 m from spawn) by writing the scene/mover/movement-state pose. Off by default.
 - Local death/respawn: health 0 starts a 2 s timer, then the hero respawns at the map spawn point; F9 hurts by 50
   (Shift+F9 kills) for testing. *Compile-checked only, not tested in game yet.*
 

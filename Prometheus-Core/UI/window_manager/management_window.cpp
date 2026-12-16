@@ -203,6 +203,12 @@ void management_window::render() {
 					if (ImGui::MenuItem("Spawn enemy dummy (Tracer)")) {
 						bots::spawn_dummy();
 					}
+					if (ImGui::BeginMenu("Spawn enemy dummy (hero)")) {
+						for (auto& h : HEROES)
+							if (ImGui::MenuItem(h.name))
+								bots::spawn_dummy(h.id);
+						ImGui::EndMenu();
+					}
 					if (ImGui::MenuItem("Clear dummies", nullptr, false, bots::count() > 0)) {
 						bots::clear();
 					}

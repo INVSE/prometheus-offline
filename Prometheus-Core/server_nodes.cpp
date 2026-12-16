@@ -1333,7 +1333,8 @@ namespace server_nodes {
 
 	static uint32_t __fastcall state_start_hook(StatescriptState* state, uint64_t a2) {
 		bool anim = false;
-		if (state && !IsBadReadPtr(state, 0x100) && state->ss_instance && state->ss_instance->graph) {
+		if (state && !IsBadReadPtr(state, 0x100) && state->ss_instance && !IsBadReadPtr(state->ss_instance, sizeof(StatescriptInstance)) &&
+			state->ss_instance->graph) {
 			auto stu = state->ss_instance->graph->STUFromState(state);
 			if (stu && node_type((STUStatescriptBase*)stu) == NODE_STATE_ANIM) {
 				anim = true;

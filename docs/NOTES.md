@@ -174,7 +174,8 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   Auto Test) and matching the lobby model's child.
 - `hero_spawn_entity()` (player_spawner.h) maps D.Va to `0x407` for hero select, the state replicator and the
   Auto Test. Auto Test (Numbani): fire, secondary (Defense Matrix), ability_1/2, ultimate and melee all `ok`.
-  Not handled yet: ejecting into the pilot when the mech dies, and the pilot sitting in the cockpit (3rd person).
+  Pilot eject when the mech is destroyed was added on 2026-12-16 (see below, not tested in game yet). Still not
+  handled: the pilot sitting in the cockpit (3rd person).
 - Upstream: PR saturn-xvi/prometheus#39 (per-hero health) leaves D.Va out ("meka handled separately");
   issue saturn-xvi/prometheus#35 also calls D.Va "more complex".
 
@@ -496,8 +497,7 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
 
 - `hero_spawn_entity` always picked the mech (`0x407`) for hero `0x7A`. It now takes a `pilot` flag and can return
   the pilot (`0x40A`, `DVA_PILOT`). `lookup_hero_hp` takes the model entity id too: D.Va's pilot and mech share the
-  hero id, whose low byte `0x0A` collides with Widowmaker, so the pilot (150 health) and mech (100 + 400 armour) are
-  told apart by `spawn_info::resource_id`.
+  hero id, so the pilot (150 health) and mech (100 + 400 armour) are told apart by `spawn_info::resource_id`.
 - `PrometheusSystem::OnTick` watches the local D.Va mech (entity def `0x407`): when its full current health reaches
   0, or the mech entity disappears for more than 0.15 s while D.Va is selected, it spawns the pilot at the mech's
   last position/rotation using the existing keep-place path. Not tested in game yet.
@@ -519,3 +519,18 @@ map, then per hero: spawns it like hero select does, presses fire, then each of 
   and the target field among `m_targetEntity`/`m_target`/`m_entity` (names from OWLib's known hash list) and
   delivering the message to that entity's scripts. The client only delivers this message to the local player's own
   scripts, which is a likely reason Torbjorn's turret never sees the hammer/upgrade messages. Not tested in game.
+
+## Review fixes and Ice Wall rise (2026-12-17)
+
+- D.Va eject fixes: `resload_entry` is read through `valid()`/`align()` (same for projectile def ids); a failed
+  pilot spawn is logged and retried, not silently leaving no hero; the disappear branch posts no stale pointers and
+  is tied to the controller that owned the mech; a new living mech clears a recycled ejected id; statics reset when
+  the local controller changes.
+- Landing-projectile maps and other entity/instance-keyed pending queues are cleared when the world leaves the
+  running state (map change), so old projectile ids are not treated as landed on the next map; `SendGameMessage`
+  forwarding is deferred to the next tick with a queue cap to avoid recursive delivery.
+- Mei Ice Wall pillar script (`0x636`): `STUStatescriptEntryPlayScript` copies the wall parameters, but the
+  `STUStatescriptEntry` default entry (`0x2F937AE3` -> node 15 -> node 19, `STUStatescriptStateAnim 0x7FB4BF64`) and
+  node 22 (`ActionSetVar`, `0x18C5 = 1`) were never run, so the pillar stayed in its pre-rise state. `play_script`
+  now executes the default entry and nodes 19/22 for `0x636` (referenced from the public Heracles 0.8 revival
+  notes). Compile-checked only; verify in game with `PROMETHEUS_TRACE_CREATED=1` and `PROMETHEUS_TRACE_LINKS=580000000000636`.

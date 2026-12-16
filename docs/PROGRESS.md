@@ -35,7 +35,8 @@ anything to do with anti-cheat. No game files are in this repository.
 - Junkrat's RIP-Tire: held during the wind-up, then driven along the floor with the chase camera; stops at walls,
   detonates.
 - Mei's Blizzard: the drone lands and the storm deploys, in the friendly color.
-- Mei's Ice Wall: all 5 pillars are created (only 1 was before), but they are not visible yet.
+- Mei's Ice Wall: all 5 pillars are created (only 1 was before); the pillar script's default entry and rise nodes
+  19/22 are now executed too. Visibility not tested in game yet.
 
 **Teams**
 - The player and what it creates are on a team, so they count as friendly (no enemy outlines or colors).

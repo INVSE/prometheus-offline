@@ -1135,16 +1135,32 @@ static void emulate_history_rewind(Entity* model, Component_23_Statescript* ss) 
 //pilot at its last position, the same way a hero change keeps its place.
 static uint32_t s_ejected_dva_mech = 0;
 static uint32_t s_last_dva_mech = 0;
+static uint32_t s_dva_controller_id = 0;
+static uint32_t s_dva_seen_controller = 0;
 static Vector4 s_last_dva_position{}, s_last_dva_rotation{};
 static double s_dva_mech_gone_since = 0;
 
-static bool is_dva_mech(Entity* ent) {
-	if (!ent || IsBadReadPtr(ent->resload_entry, 8))
-		return false;
-	return ent->resload_entry->resource_id == DVA_MECH;
+static __int64 entity_def(Entity* ent) {
+	if (!ent || IsBadReadPtr(ent->resload_entry, sizeof(MisalignedResourceLoadEntry)))
+		return 0;
+	auto entry = ent->resload_entry;
+	if (!entry->valid())
+		return 0;
+	auto aligned = entry->align();
+	if (IsBadReadPtr(aligned, sizeof(MisalignedResourceLoadEntry)))
+		return 0;
+	return aligned->resource_id;
 }
 
-static void eject_dva_pilot() {
+static bool is_dva_mech(Entity* ent) {
+	return entity_def(ent) == DVA_MECH;
+}
+
+static bool eject_dva_pilot() {
+	if (!try_load_resource(DVA_PILOT)) {
+		LOG_CORE(Warn, "D.Va: pilot entity {:X} is not loaded, cannot eject\n", DVA_PILOT);
+		return false;
+	}
 	LOG_CORE(Info, "D.Va: mech destroyed, spawning pilot at ({:.2f}, {:.2f}, {:.2f})\n", s_last_dva_position.X, s_last_dva_position.Y, s_last_dva_position.Z);
 	s_keep_place = true;
 	s_kept_position = s_last_dva_position;
@@ -1157,8 +1173,13 @@ static void eject_dva_pilot() {
 	player_spawner spawner(hero_spawn_entity(HERO_DVA, pilot_def, true));
 	spawner.controller_info.heroid = HERO_DVA;
 	spawner.model_info.heroid = HERO_DVA;
-	spawner.spawn();
-	LOG_CORE(Info, "D.Va: pilot entity {:X} spawned\n", pilot_def);
+	auto spawned = spawner.spawn();
+	if (!spawned.first || !spawned.second) {
+		LOG_CORE(Error, "D.Va: pilot spawn failed (controller {:#x}, model {:#x})\n", (uintptr_t)spawned.first, (uintptr_t)spawned.second);
+		return false;
+	}
+	LOG_CORE(Info, "D.Va: pilot entity {:X} spawned (controller {}, model {})\n", pilot_def, spawned.first->entity_id, spawned.second->entity_id);
+	return true;
 }
 
 void PrometheusSystem::OnTick(float tick) {
@@ -1166,61 +1187,85 @@ void PrometheusSystem::OnTick(float tick) {
 	Entity* local_model = nullptr;
 
 	if (local_controller) {
+		if (local_controller->entity_id != s_dva_seen_controller) {
+			s_dva_seen_controller = local_controller->entity_id;
+			s_last_dva_mech = 0;
+			s_dva_controller_id = 0;
+			s_dva_mech_gone_since = 0;
+		}
 		auto pet_controller = local_controller->getById<Component_20_ModelReference>(0x20);
 		if (pet_controller) {
 			local_model = _game_ea->getEntById(pet_controller->cam_attach_entid);
 			if (local_model) {
 				auto ss = local_model->getById<Component_23_Statescript>(0x23);
 				auto health_stru = local_model->getById<Component_28_STUHealthComponent>(0x28);
+				if (ss && health_stru) {
+					float health = health_stru->vfptr->GetFullCurrentHealth(health_stru);
+					float health_max = health_stru->vfptr->GetFullMaxHealth(health_stru);
 
-				float health = health_stru->vfptr->GetFullCurrentHealth(health_stru);
-				float health_max = health_stru->vfptr->GetFullMaxHealth(health_stru);
+					StatescriptPrimitive health_cv{};
+					health_cv.type = StatescriptPrimitive_FLT;
 
-				StatescriptPrimitive health_cv{};
-				health_cv.type = StatescriptPrimitive_FLT;
+					*(float*)&health_cv.value = health;
+					ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0x0D800000000006C4 }, health_cv);
 
-				*(float*)&health_cv.value = health;
-				ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0x0D800000000006C4 }, health_cv);
+					*(float*)&health_cv.value = health_max;
+					ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0x0D800000000006C9 }, health_cv);
 
-				*(float*)&health_cv.value = health_max;
-				ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0x0D800000000006C9 }, health_cv);
+					//Naming is a COMPLETE guess. When this is 1 the statescript component does not add the "spectator" graph. Assuming 1 == alive?
+					StatescriptPrimitive alive{};
+					alive.type = StatescriptPrimitive_BYTE;
+					alive.value = 1;
+					ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0xd8000000000094c }, alive);
 
-				//Naming is a COMPLETE guess. When this is 1 the statescript component does not add the "spectator" graph. Assuming 1 == alive?
-				StatescriptPrimitive alive{};
-				alive.type = StatescriptPrimitive_BYTE;
-				alive.value = 1;
-				ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0xd8000000000094c }, alive);
-
-				trace_state_changes(ss);
-				finish_server_wait_states(ss);
-				emulate_history_rewind(local_model, ss);
+					trace_state_changes(ss);
+					finish_server_wait_states(ss);
+					emulate_history_rewind(local_model, ss);
+				}
 			}
 		}
 		if (is_dva_mech(local_model)) {
 			auto scene = local_model->getById<Component_1_SceneRendering>(1);
 			if (scene) {
 				s_last_dva_mech = local_model->entity_id;
+				s_dva_controller_id = local_controller->entity_id;
 				s_last_dva_position = scene->position;
 				s_last_dva_rotation = scene->rotation;
 				s_dva_mech_gone_since = 0;
 			}
 			auto health = local_model->getById<Component_28_STUHealthComponent>(0x28);
-			if (health && health->vfptr->GetFullCurrentHealth(health) <= 0.01f && s_ejected_dva_mech != local_model->entity_id) {
-				s_ejected_dva_mech = local_model->entity_id;
-				eject_dva_pilot();
-				local_model = nullptr; //Deleted by the pilot spawn; not used again this tick
+			if (health && health->vfptr->GetFullCurrentHealth(health) <= 0.01f) {
+				if (s_ejected_dva_mech != local_model->entity_id) {
+					static double s_last_eject_attempt = 0;
+					double now = GetGameRuntimeSecs();
+					if (now - s_last_eject_attempt > 1.0) {
+						s_last_eject_attempt = now;
+						uint32_t mech_id = local_model->entity_id;
+						if (eject_dva_pilot()) {
+							s_ejected_dva_mech = mech_id;
+							local_model = nullptr; //Deleted by the pilot spawn; not used again this tick
+							local_controller = nullptr;
+						}
+					}
+				}
+			}
+			else if (s_ejected_dva_mech == local_model->entity_id) {
+				s_ejected_dva_mech = 0; //A new living mech reused the id of an earlier ejected one
 			}
 		}
-		else if (!s_keep_place && s_last_dva_mech && s_ejected_dva_mech != s_last_dva_mech) {
+		else if (!s_keep_place && s_last_dva_mech && s_dva_controller_id && local_controller->entity_id == s_dva_controller_id &&
+			s_ejected_dva_mech != s_last_dva_mech) {
 			auto player_info = local_controller->getById<Component_3F_PlayerInfo>(0x3F);
 			if (player_info && player_info->selected_heroid == HERO_DVA) {
 				double now = GetGameRuntimeSecs();
 				if (!s_dva_mech_gone_since)
 					s_dva_mech_gone_since = now;
 				if (now - s_dva_mech_gone_since > 0.15) {
-					s_ejected_dva_mech = s_last_dva_mech;
-					eject_dva_pilot();
-					local_controller = nullptr;
+					if (eject_dva_pilot()) {
+						s_ejected_dva_mech = s_last_dva_mech;
+						local_model = nullptr;
+						local_controller = nullptr;
+					}
 				}
 			}
 		}

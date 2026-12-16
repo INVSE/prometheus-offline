@@ -13,8 +13,7 @@
 struct hero_hp { int health, armour, shield; };
 
 static hero_hp lookup_hero_hp(__int64 heroid, __int64 resource_id) {
-	//D.Va's pilot and mech share the hero id (0x7A) and its low byte collides with Widowmaker (0x0A), so tell them
-	//apart by the entity definition being spawned.
+	//D.Va's pilot and mech share the hero id (0x7A), so tell them apart by the entity definition being spawned.
 	if (resource_id == DVA_PILOT) return { 150, 0, 0 }; // D.Va pilot
 	if (resource_id == DVA_MECH) return { 100, 400, 0 }; // D.Va mech
 	switch (heroid & 0xFF) {

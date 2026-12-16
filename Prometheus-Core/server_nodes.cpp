@@ -18,6 +18,11 @@
 #include <set>
 
 namespace server_nodes {
+	static bool env_enabled(const char* name) {
+		auto value = getenv(name);
+		return value && *value && std::string(value) != "0";
+	}
+
 	//Traverses a link into a node (0xF471F0): skips it when the instance's flags (+0x258) have bit 2, or the
 	//instance's vfunc 0x88 says it does not run the node; an action runs through its implementation (0xF4E1A0),
 	//and an action type with no implementation registered (0xF433A0 finds none) gets the base action's, which only
@@ -132,6 +137,19 @@ namespace server_nodes {
 	static Vector3 normalized(Vector3 v) {
 		float len = std::sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z);
 		return len > 1e-6f ? Vector3(v.X / len, v.Y / len, v.Z / len) : Vector3(0, 0, 0);
+	}
+
+	//Entity definition resource id of an entity. resload_entry is a tagged/misaligned pointer; align() is required.
+	static __int64 entity_def_id(Entity* ent) {
+		if (!ent || IsBadReadPtr(ent->resload_entry, sizeof(MisalignedResourceLoadEntry)))
+			return 0;
+		auto entry = ent->resload_entry;
+		if (!entry->valid())
+			return 0;
+		auto aligned = entry->align();
+		if (IsBadReadPtr(aligned, sizeof(MisalignedResourceLoadEntry)))
+			return 0;
+		return aligned->resource_id;
 	}
 
 	static Vector3 cross(Vector3 a, Vector3 b) {
@@ -281,7 +299,7 @@ namespace server_nodes {
 		if (auto scene = ent->getById<Component_1_SceneRendering>(1)) {
 			scene->SetPosRotation(Vector4(position.X, position.Y, position.Z, 0), rotation);
 			scene->SetScale(Vector4(1, 1, 1, 1));
-			if (getenv("PROMETHEUS_TRACE_CREATED")) {
+			if (env_enabled("PROMETHEUS_TRACE_CREATED")) {
 				std::string components;
 				for (int i = 0; i < ent->component_list.num - 1; i++)
 					if (auto compo = ent->component_list.ptr[i])
@@ -451,12 +469,12 @@ namespace server_nodes {
 	//(experimental), a removed scripted projectile that listens for at least one game message is placed again at its
 	//last position and those messages are delivered, like the server would when the item lands.
 	static bool landing_telemetry() {
-		static bool s_on = getenv("PROMETHEUS_LANDING_TELEMETRY") != nullptr || getenv("PROMETHEUS_LANDING_AUTO") != nullptr;
+		static bool s_on = env_enabled("PROMETHEUS_LANDING_TELEMETRY") || env_enabled("PROMETHEUS_LANDING_AUTO");
 		return s_on;
 	}
 
 	static bool landing_auto() {
-		static bool s_on = getenv("PROMETHEUS_LANDING_AUTO") != nullptr;
+		static bool s_on = env_enabled("PROMETHEUS_LANDING_AUTO");
 		return s_on;
 	}
 
@@ -520,7 +538,7 @@ namespace server_nodes {
 	static void track_projectile(Entity* projectile) {
 		auto scene = projectile->getById<Component_1_SceneRendering>(1);
 		Vector3 pos = scene ? Vector3(scene->position.X, scene->position.Y, scene->position.Z) : Vector3();
-		auto res = !IsBadReadPtr(projectile->resload_entry, 8) ? projectile->resload_entry->resource_id : 0;
+		auto res = entity_def_id(projectile);
 		auto hero = hero_of(GameEntityAdmin()->getLocalEnt());
 		auto hero_scene = hero ? hero->getById<Component_1_SceneRendering>(1) : nullptr;
 		std::string components;
@@ -571,7 +589,7 @@ namespace server_nodes {
 		if (!landing_telemetry())
 			return;
 		ScriptedFlight flight{};
-		flight.def = !IsBadReadPtr(projectile->resload_entry, 8) ? projectile->resload_entry->resource_id : 0;
+		flight.def = entity_def_id(projectile);
 		flight.owner = backref ? backref->backref_entid : 0;
 		flight.born = GetGameRuntimeSecs();
 		flight.position = position;
@@ -1025,8 +1043,7 @@ namespace server_nodes {
 	static constexpr const char* SEND_MESSAGE_TARGET_FIELDS[] = { "m_targetEntity", "m_target", "m_entity" };
 
 	static bool forward_game_messages() {
-		static bool s_on = getenv("PROMETHEUS_FORWARD_GAME_MESSAGES") != nullptr;
-		return s_on;
+		return env_enabled("PROMETHEUS_FORWARD_GAME_MESSAGES");
 	}
 
 	static int deliver_game_message_entity(uint32_t id, __int64 message) {
@@ -1041,7 +1058,20 @@ namespace server_nodes {
 		return delivered;
 	}
 
+	//Deferred a tick: delivering runs entry nodes synchronously, and two scripts exchanging messages would recurse
+	//without bound if done inside traverse_link_hook.
+	struct PendingForward {
+		uint32_t target;
+		__int64 message;
+		__int64 script;
+		const char* field;
+	};
+	static std::vector<PendingForward> s_pending_forwards{};
+	static constexpr size_t MAX_PENDING_FORWARDS = 64;
+
 	static void forward_send_game_message(StatescriptInstance* inst, STUStatescriptBase* node) {
+		if (s_pending_forwards.size() >= MAX_PENDING_FORWARDS)
+			return;
 		auto editable = node->graph_node.base.to_editable();
 		StatescriptPrimitive message{};
 		if (!eval(inst, editable, "m_gameMessage", message) || message.type == 0)
@@ -1059,9 +1089,19 @@ namespace server_nodes {
 			auto id = (uint32_t)target.value;
 			if (id == local_hero || id == local_controller)
 				continue; //The client's own implementation already delivers these
-			int delivered = deliver_game_message_entity(id, message.value);
+			if (s_pending_forwards.size() < MAX_PENDING_FORWARDS)
+				s_pending_forwards.push_back({ id, message.value, inst->script_id, field });
+		}
+	}
+
+	static void process_pending_forwards() {
+		auto pending = std::move(s_pending_forwards);
+		s_pending_forwards.clear();
+		for (auto& forward : pending) {
+			int delivered = deliver_game_message_entity(forward.target, forward.message);
 			if (delivered)
-				LOG_CORE(Info, "[NODES] SendGameMessage {:X} from script {:X} -> {} via {} ({} entries)\n", message.value, inst->script_id, id, field, delivered);
+				LOG_CORE(Info, "[NODES] SendGameMessage {:X} from script {:X} -> {} via {} ({} entries)\n", forward.message, forward.script,
+					forward.target, forward.field, delivered);
 		}
 	}
 
@@ -1087,6 +1127,7 @@ namespace server_nodes {
 	//
 	static constexpr unsigned NODE_PLAY_SCRIPT = 0xF9EF59A6;
 	static constexpr unsigned NODE_ENTRY_PLAY_SCRIPT = 0x46C48944;
+	static constexpr unsigned NODE_ENTRY_DEFAULT = 0x2F937AE3; //STUStatescriptEntry
 	static constexpr unsigned FIELD_PARAM_ID = 0xC76B6366;
 
 	struct PendingPlay {
@@ -1200,6 +1241,25 @@ namespace server_nodes {
 					set_dynamic(inst, field_object(editable, "m_out_Sender"), StatescriptPrimitive(play.sender, StatescriptPrimitive_ENTITY));
 				inst->ExecuteNode(i);
 				entries++;
+			}
+			//Mei's Ice Wall pillar script (0x636): its EntryPlayScript copies the wall parameters, but the pillar only
+			//rises from its default entry (-> node 15 -> node 19, STUStatescriptStateAnim 0x7FB4BF64) and node 22
+			//(sets 0x18C5 = 1). Execute them here; the shatter handler (EntryGameMessage) is deliberately not run.
+			int pillar_nodes = 0;
+			if (play.script == 0x580000000000636) {
+				for (int i = 0; i < inst->graph->m_nodes.count(); i++) {
+					auto entry = inst->graph->m_nodes.list()[i];
+					if (entry && node_type(entry) == NODE_ENTRY_DEFAULT) {
+						inst->ExecuteNode(i);
+						entries++;
+					}
+				}
+				if (inst->graph->m_nodes.count() > 22) {
+					inst->ExecuteNode(19);
+					inst->ExecuteNode(22);
+					pillar_nodes = 2;
+				}
+				LOG_CORE(Info, "[NODES] Ice Wall pillar script on {}: default entries run, nodes 19/22 executed ({})\n", play.target, pillar_nodes);
 			}
 			LOG_CORE(Info, "[NODES] played script {:X} on {} ({} params, {} set, {} entries; instance flags {:#x}, vtable {:#x}, runs-node {:#x})\n",
 				play.script, play.target, play.params.size(), set, entries, *(uint32_t*)((char*)inst + INSTANCE_FLAGS),
@@ -1686,8 +1746,26 @@ namespace server_nodes {
 		if (!GameEntityAdmin())
 			return;
 		auto world = get_system27_WorldEngineSystem(GameEntityAdmin());
-		if (!world || world->world_state != WORLD_STATE_RUNNING)
+		if (!world)
 			return;
+		if (world->world_state != WORLD_STATE_RUNNING) {
+			//Leaving the running world (map change/unload): entity ids and instance pointers below refer to the old
+			//map. Without this, the next map treats every old projectile as landed and pending messages hit recycled ids.
+			if (!s_scripted.empty() || !s_flying.empty() || !s_pending_messages.empty() || !s_tracked.empty() || !s_pending_replies.empty() ||
+				!s_pending_plays.empty() || !s_pets.empty() || !s_created.empty() || !s_created_for.empty()) {
+				s_scripted.clear();
+				s_flying.clear();
+				s_pending_messages.clear();
+				s_tracked.clear();
+				s_pending_replies.clear();
+				s_pending_plays.clear();
+				s_pets.clear();
+				s_created.clear();
+				s_created_for.clear();
+				s_pending_forwards.clear();
+			}
+			return;
+		}
 		remove_orphans();
 		watch_vars();
 		if (tracking())
@@ -1695,6 +1773,7 @@ namespace server_nodes {
 		run_clocks();
 		land_projectiles();
 		send_pending_messages();
+		process_pending_forwards();
 		run_move_to();
 		send_pending_replies();
 		run_pending_plays();

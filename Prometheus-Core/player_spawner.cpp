@@ -190,8 +190,8 @@ Entity* player_spawner::spawn_ent(spawn_info& info) {
 	}
 	for (auto additional : info.additional_compids) {
 		auto spawner_elem = &spawner->loader_entries[additional.component_id];
+		memset((void*)spawner_elem, 0, sizeof(EntityLoader_Entry));
 		spawner_elem->component_id = additional.component_id;
-		memset((void*)&spawner_elem, 0, sizeof(EntityLoader_Entry));
 		if (additional.init_data)
 			spawner_elem->init_data = additional.init_data;
 		if (additional.stu_component_data)
@@ -220,8 +220,12 @@ static void place_spawned_model(Entity* ent, const Vector4& position, const Vect
 	if (auto c15 = ent->getById<Component_15_STUCharacterMoverComponent>(0x15)) {
 		c15->movement_state_1.absolute_position = position;
 		c15->movement_state_1.rotation_quaternion = rot;
+		c15->movement_state_1.position_delta = Vector4(0, 0, 0, 0);
+		c15->movement_state_1.gravity_delta = Vector4(0, 0, 0, 0);
 		c15->movement_state_2.absolute_position = position;
 		c15->movement_state_2.rotation_quaternion = rot;
+		c15->movement_state_2.position_delta = Vector4(0, 0, 0, 0);
+		c15->movement_state_2.gravity_delta = Vector4(0, 0, 0, 0);
 	}
 	if (auto c12 = ent->getById<Component_12_STUMovementStateComponent>(0x12)) {
 		c12->mov_state.absolute_position = position;

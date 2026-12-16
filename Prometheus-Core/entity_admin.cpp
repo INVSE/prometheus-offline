@@ -937,6 +937,8 @@ static void emulate_dummy_hitscan_damage(uintptr_t shot_ctx) {
 	}();
 	if (!s_enabled || !shot_ctx || IsBadReadPtr((void*)shot_ctx, 0xF0))
 		return;
+	if (*(uint64_t*)(shot_ctx + 0x28) != 0)
+		return; //Projectile shot; our emulated hitscan damage is only for hitscan weapons
 	Entity* shooter = *(Entity**)(shot_ctx + 0x08);
 	if (!shooter || IsBadReadPtr(shooter, sizeof(Entity)))
 		return;
@@ -998,10 +1000,6 @@ static void emulate_dummy_hitscan_damage(uintptr_t shot_ctx) {
 		float dmg = resolve_shot_damage(shooter) * (crit ? 2.f : 1.f);
 		*(int32_t*)((char*)c28 + 0x14) = 1;
 		float hp = apply_damage_to_health(c28, dmg);
-		if (hp <= 0.f) {
-			if (auto* c1 = best->getById<Component_1_SceneRendering>(1))
-				*(uint32_t*)((char*)c1 + 0x1B8) &= ~0x10000u;
-		}
 		LOG_CORE(Info, "[DUMMY_HIT] hit {} for {:.1f}{} -> HP {:.1f} (dist {:.1f}m)\n", best->entity_id, dmg, crit ? " CRIT" : "", hp, best_t * kRange);
 	}
 }
@@ -1321,6 +1319,7 @@ static uint32_t s_ejected_dva_mech = 0;
 static uint32_t s_last_dva_mech = 0;
 static uint32_t s_dva_controller_id = 0;
 static uint32_t s_dva_seen_controller = 0;
+static bool s_dva_eject_failed = false;
 static Vector4 s_last_dva_position{}, s_last_dva_rotation{};
 static double s_dva_mech_gone_since = 0;
 
@@ -1360,6 +1359,7 @@ static bool eject_dva_pilot() {
 	auto spawned = spawner.spawn();
 	if (!spawned.first || !spawned.second) {
 		LOG_CORE(Error, "D.Va: pilot spawn failed (controller {:#x}, model {:#x})\n", (uintptr_t)spawned.first, (uintptr_t)spawned.second);
+		s_keep_place = false;
 		return false;
 	}
 	LOG_CORE(Info, "D.Va: pilot entity {:X} spawned (controller {}, model {})\n", pilot_def, spawned.first->entity_id, spawned.second->entity_id);
@@ -1423,6 +1423,7 @@ void PrometheusSystem::OnTick(float tick) {
 			s_last_dva_mech = 0;
 			s_dva_controller_id = 0;
 			s_dva_mech_gone_since = 0;
+			s_dva_eject_failed = false;
 		}
 		auto pet_controller = local_controller->getById<Component_20_ModelReference>(0x20);
 		if (pet_controller) {
@@ -1444,10 +1445,10 @@ void PrometheusSystem::OnTick(float tick) {
 					*(float*)&health_cv.value = health_max;
 					ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0x0D800000000006C9 }, health_cv);
 
-					//Naming is a COMPLETE guess. When this is 1 the statescript component does not add the "spectator" graph. Assuming 1 == alive?
+					//"alive" (0xD8000000000094C): 1 while the hero has health, 0 when dead.
 					StatescriptPrimitive alive{};
 					alive.type = StatescriptPrimitive_BYTE;
-					alive.value = 1;
+					alive.value = health > 0.01f ? 1 : 0;
 					ss->ss_inner.rid_entity_varbag->SetVar({ StatescriptVar_ENTITY_VARBAG, 0xd8000000000094c }, alive);
 
 					trace_state_changes(ss);
@@ -1475,14 +1476,19 @@ void PrometheusSystem::OnTick(float tick) {
 						uint32_t mech_id = local_model->entity_id;
 						if (eject_dva_pilot()) {
 							s_ejected_dva_mech = mech_id;
+							s_dva_eject_failed = false;
 							local_model = nullptr; //Deleted by the pilot spawn; not used again this tick
 							local_controller = nullptr;
+						}
+						else {
+							s_dva_eject_failed = true;
 						}
 					}
 				}
 			}
 			else if (s_ejected_dva_mech == local_model->entity_id) {
 				s_ejected_dva_mech = 0; //A new living mech reused the id of an earlier ejected one
+				s_dva_eject_failed = false;
 			}
 		}
 		else if (!s_keep_place && s_last_dva_mech && s_dva_controller_id && local_controller->entity_id == s_dva_controller_id &&
@@ -1495,8 +1501,12 @@ void PrometheusSystem::OnTick(float tick) {
 				if (now - s_dva_mech_gone_since > 0.15) {
 					if (eject_dva_pilot()) {
 						s_ejected_dva_mech = s_last_dva_mech;
+						s_dva_eject_failed = false;
 						local_model = nullptr;
 						local_controller = nullptr;
+					}
+					else {
+						s_dva_eject_failed = true;
 					}
 				}
 			}
@@ -1505,7 +1515,7 @@ void PrometheusSystem::OnTick(float tick) {
 
 	//Death timer. D.Va's mech usually ejects to the pilot above; if the pilot cannot be spawned it falls through here.
 	if (local_controller && local_model && local_health >= 0.f && local_health <= 0.01f &&
-		!(is_dva_mech(local_model) && try_load_resource(DVA_PILOT))) {
+		!(is_dva_mech(local_model) && !s_dva_eject_failed)) {
 		if (!s_respawn_at) {
 			s_respawn_at = GetGameRuntimeSecs() + RESPAWN_DELAY_SECS;
 			s_dead_controller_id = local_controller->entity_id;
@@ -1884,15 +1894,8 @@ void PrometheusSystem::OnTick(float tick) {
 		if (ImGui::IsKeyPressed(ImGuiKey_F9, false) && local_model) {
 			if (auto h = local_model->getById<Component_28_STUHealthComponent>(0x28)) {
 				float dmg = ImGui::IsKeyDown(ImGuiKey_LeftShift) ? 1e9f : 50.f;
-				auto hurt = [dmg](HealthPart* parts, int n) {
-					for (int i = 0; i < n; i++)
-						if (parts[i].part_enabled)
-							parts[i].curr_health = parts[i].curr_health > dmg ? parts[i].curr_health - dmg : 0.f;
-				};
-				hurt(h->normal_health, 16);
-				hurt(h->armour_health, 16);
-				hurt(h->shield_health, 16);
-				LOG_CORE(Info, "Debug: hurt model {} by {:.0f}, health now {:.0f}\n", local_model->entity_id, dmg, h->CalcTotalCurrentHealth());
+				float hp = apply_damage_to_health(h, dmg);
+				LOG_CORE(Info, "Debug: hurt model {} by {:.0f}, health now {:.0f}\n", local_model->entity_id, dmg, hp);
 			}
 		}
 

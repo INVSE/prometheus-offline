@@ -1333,16 +1333,19 @@ namespace server_nodes {
 
 	static uint32_t __fastcall state_start_hook(StatescriptState* state, uint64_t a2) {
 		bool anim = false;
+		uint16_t old_f0 = 0;
 		if (state && !IsBadReadPtr(state, 0x100) && state->ss_instance && !IsBadReadPtr(state->ss_instance, sizeof(StatescriptInstance)) &&
 			state->ss_instance->graph) {
 			auto stu = state->ss_instance->graph->STUFromState(state);
 			if (stu && node_type((STUStatescriptBase*)stu) == NODE_STATE_ANIM) {
 				anim = true;
+				old_f0 = *(uint16_t*)((char*)state + 0xF0);
 				*(uint16_t*)((char*)state + 0xF0) = 8;
 			}
 		}
 		uint32_t result = s_state_start_orig(state, a2);
 		if (anim && state && !IsBadReadPtr(state, 0x100)) {
+			*(uint16_t*)((char*)state + 0xF0) = old_f0;
 			int anim_handle = *(int32_t*)((char*)state + 0xD8);
 			if (anim_handle == -1) {
 				uint8_t anim_params[0x40]{};

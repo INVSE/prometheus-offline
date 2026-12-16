@@ -80,6 +80,8 @@ namespace bots {
 	}
 
 	bool spawn_dummy(__int64 hero_id, int team, float distance) {
+		if (team < 0 || team > 3)
+			return false;
 		if (!GameEntityAdmin())
 			return false;
 		auto world = get_system27_WorldEngineSystem(GameEntityAdmin());
@@ -196,7 +198,7 @@ namespace bots {
 			}
 			if (dead && !bot.respawn_at)
 				bot.respawn_at = now + RESPAWN_DELAY_SECS;
-			if (!dead && s_attack_enabled && local_model && local_health && local_health->CalcTotalCurrentHealth() > 0.f && now >= bot.next_attack) {
+			if (!dead && s_attack_enabled && bot.team != 0 && local_model && local_health && local_health->CalcTotalCurrentHealth() > 0.f && now >= bot.next_attack) {
 				Vector4 bot_pos{};
 				if (auto c1 = model ? model->getById<Component_1_SceneRendering>(1) : nullptr)
 					bot_pos = c1->position;

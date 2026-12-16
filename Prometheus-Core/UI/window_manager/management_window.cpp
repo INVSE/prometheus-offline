@@ -12,6 +12,7 @@
 #include "quick_play.h"
 #include "auto_test.h"
 #include "bots.h"
+#include "server_nodes.h"
 #include "heroes.h"
 #include "display.h"
 #include "ultimate.h"
@@ -204,6 +205,9 @@ void management_window::render() {
 					}
 					if (ImGui::MenuItem("Clear dummies", nullptr, false, bots::count() > 0)) {
 						bots::clear();
+					}
+					if (ImGui::MenuItem("Broadcast match start message (0x71)")) {
+						server_nodes::broadcast_game_message(0x240000000000071);
 					}
 					if (ImGui::MenuItem("Original demo (lobby flythrough, then Hanamura)")) {
 						globals::isDemo = true;

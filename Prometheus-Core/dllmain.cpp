@@ -328,6 +328,11 @@ HRESULT __stdcall PresentHook(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
+        if (float left = PrometheusSystem::respawn_remaining(); left > 0.f) {
+            auto text = std::format("Respawning in {:.1f}s", left);
+            ImGui::GetForegroundDrawList()->AddText(ImVec2(io.DisplaySize.x * 0.5f - 70.f, io.DisplaySize.y * 0.72f), IM_COL32(255, 255, 255, 235), text.c_str());
+        }
+
         if (!ui_invisible)
             window_manager::render();
 
